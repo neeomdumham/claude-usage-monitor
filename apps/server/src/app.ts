@@ -6,11 +6,11 @@ import { getSignedCookie, setSignedCookie, deleteCookie } from 'hono/cookie';
 import postgres from 'postgres';
 import { z } from 'zod';
 import {
-  AgentBatch, DEFAULT_POLICY, DEVICE_PREFIX, EnrollRequest, GuardEvent, Heartbeat, INVITE_PREFIX, PolicyData, PromptLabel,
+  AgentBatch, DEFAULT_POLICY, DEVICE_PREFIX, EnrollRequest, ORG_KEY_PREFIX, GuardEvent, Heartbeat, INVITE_PREFIX, PolicyData, PromptLabel,
   GitIdentity, QuotaSnapshot, SessionBinding, WINDOW_SECONDS, type ActivityEvent, type MetricPoint, type UsageEvent,
 } from '@usage-monitor/contracts';
 import {
-  alertAccountDetected, checkInactiveDevices, detectPluginDisabled, detectUnaccountedBurn, recordGuardEvent, sendWebhook,
+  alertAccountDetected, alertOrgDeviceJoined, checkInactiveDevices, detectPluginDisabled, detectUnaccountedBurn, recordGuardEvent, sendWebhook,
 } from './alerts.ts';
 import { analytics, resolveRange } from './analytics.ts';
 import { audit } from './audit.ts';
@@ -67,6 +67,21 @@ export async function cleanup(sql: Sql) {
   await sql`delete from content_events where event_time < ${contentCutoff}`;
   await sql`update git_commits set message = null, diff = null where committed_at < ${contentCutoff} and (message is not null or diff is not null)`;
   await sql`delete from audit_log where at < now() - interval '365 days'`;
+}
+
+/**
+ * Moves a device and its commit-email reports to another person. Its usage follows, since usage hangs off the device.
+ * A person the org join link made for it is deleted once it has no device or invite left.
+ */
+async function moveDevice(tx: Sql, instId: number, from: number | null, to: number) {
+  await tx`update installations set person_id = ${to} where id = ${instId}`;
+  await tx`insert into person_email_hashes (person_id, email_hash, installation_id)
+    select ${to}, email_hash, installation_id from person_email_hashes where person_id = ${from} and installation_id = ${instId}
+    on conflict (person_id, email_hash) do nothing`;
+  await tx`delete from person_email_hashes where person_id = ${from} and installation_id = ${instId}`;
+  await tx`delete from people p where p.id = ${from} and p.from_org_key
+    and not exists (select 1 from installations where person_id = p.id)
+    and not exists (select 1 from invites where person_id = p.id)`;
 }
 
 export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch }: AppConfig) {
@@ -127,11 +142,11 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
   const fails = new Map<string, { n: number; until: number }>();
   app.post('/api/enroll', async (c) => {
     const ip = clientIp(c) ?? 'direct';
-    const f = fails.get(ip);
-    if (f && f.until > Date.now() && f.n >= ENROLL_FAILS.max) return c.json({ error: 'too many attempts, try later' }, 429);
+    const fl = fails.get(ip);
+    if (fl && fl.until > Date.now() && fl.n >= ENROLL_FAILS.max) return c.json({ error: 'too many attempts, try later' }, 429);
     const deny = async () => {
       await audit(sql, { actor: 'system', action: 'device.join_failed', details: { ip: ip === 'direct' ? null : ip } });
-      const cur = f && f.until > Date.now() ? f : { n: 0, until: Date.now() + ENROLL_FAILS.windowMs };
+      const cur = fl && fl.until > Date.now() ? fl : { n: 0, until: Date.now() + ENROLL_FAILS.windowMs };
       fails.set(ip, { ...cur, n: cur.n + 1 });
       return c.json({ error: 'invite invalid, used up or expired' }, 401); // one message: never say which
     };
@@ -140,6 +155,20 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const { invite, hostname, os, pluginVersion } = body.data;
     const token = DEVICE_PREFIX + randomBytes(32).toString('base64url');
     const result = await sql.begin(async (tx) => {
+      if (invite.startsWith(ORG_KEY_PREFIX)) {
+        // The org link names nobody: the device joins as a new person, merged into the real one once its commit
+        // email identifies them (git-identity), or by an admin moving the device.
+        const [k] = await tx`update org_join_keys set uses = uses + 1, last_used_at = now()
+          where secret_hash = ${sha256(invite)} and revoked_at is null returning id`;
+        if (!k) return null;
+        const [p] = await tx`insert into people (name, from_org_key) values (${hostname || 'New device'}, true) returning id, name`;
+        const [inst] = await tx`
+          insert into installations (name, token_hash, person_id, hostname, os, joined_ip, client_version)
+          values (${hostname || 'device'}, ${sha256(token)}, ${p.id}, ${hostname ?? null}, ${os ?? null},
+            ${ip === 'direct' ? null : ip}, ${pluginVersion ?? null})
+          returning id`;
+        return { installationId: Number(inst.id), token, person: p.name as string, personId: Number(p.id), reconnected: false, orgKey: true };
+      }
       // Atomic: two concurrent redemptions can't both take the last use.
       const [inv] = await tx`
         update invites set uses = uses + 1
@@ -172,15 +201,16 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
         instId = Number(inst.id);
       }
       const [p] = await tx`select name from people where id = ${inv.person_id}`;
-      return { installationId: instId, token, person: p.name as string, personId: Number(inv.person_id), reconnected };
+      return { installationId: instId, token, person: p.name as string, personId: Number(inv.person_id), reconnected, orgKey: false };
     });
     if (!result) return await deny();
     fails.delete(ip);
-    const { personId, reconnected, ...reply } = result;
+    const { personId, reconnected, orgKey, ...reply } = result;
     await audit(sql, {
       actor: 'device', action: reconnected ? 'device.reconnected' : 'device.joined', personId, installationId: result.installationId,
-      details: { hostname: hostname ?? null, os: os ?? null, ip: ip === 'direct' ? null : ip, pluginVersion: pluginVersion ?? null, reconnected },
+      details: { hostname: hostname ?? null, os: os ?? null, ip: ip === 'direct' ? null : ip, pluginVersion: pluginVersion ?? null, reconnected, orgKey },
     });
+    if (orgKey) await alertOrgDeviceJoined(sql, f, (await currentPolicy(sql)).data, result.installationId);
     return c.json(reply);
   });
 
@@ -233,10 +263,29 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const body = GitIdentity.safeParse(await json(c));
     if (!body.success) return c.json({ error: 'invalid git identity' }, 400);
     const inst = c.get('installationId');
-    const [dev] = await sql`select person_id from installations where id = ${inst}`;
+    const hash = body.data.emailHash;
+    const [dev] = await sql`select i.person_id, p.from_org_key from installations i left join people p on p.id = i.person_id where i.id = ${inst}`;
     if (dev?.person_id == null) return c.json({ ok: true });
+    let personId = Number(dev.person_id);
+    if (dev.from_org_key) {
+      // Joined with the org link: if exactly one other person uses this commit email (reported by their device or
+      // mapped by an admin), the device is theirs. ponytail: trusts the device's claim, like any org-link join;
+      // the audit log and the closed alert show it, and an admin can move the device back.
+      const owners = await sql`
+        select person_id from person_email_hashes where email_hash = ${hash} and person_id <> ${personId}
+        union
+        select id from people where id <> ${personId} and exists (
+          select 1 from unnest(git_emails) e where encode(sha256(convert_to(lower(trim(e)), 'UTF8')), 'hex') = ${hash})`;
+      if (owners.length === 1) {
+        const to = Number(owners[0].person_id);
+        await sql.begin((tx) => moveDevice(tx as unknown as Sql, inst, personId, to));
+        await sql`update admin_alerts set acknowledged_at = now() where dedupe_key = ${`device_joined:${inst}`} and acknowledged_at is null`;
+        await audit(sql, { actor: 'system', action: 'device.person_matched', personId: to, installationId: inst, details: { from: personId } });
+        personId = to;
+      }
+    }
     await sql`
-      insert into person_email_hashes (person_id, email_hash, installation_id) values (${dev.person_id}, ${body.data.emailHash}, ${inst})
+      insert into person_email_hashes (person_id, email_hash, installation_id) values (${personId}, ${hash}, ${inst})
       on conflict (person_id, email_hash) do update set last_seen_at = now(), installation_id = excluded.installation_id`;
     await matchGitEmails(sql);
     return c.json({ ok: true }); // no match count: the device must not learn which emails exist in the org's commits
@@ -779,6 +828,28 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
   // Invite a new person ({name, teamId?}), another device for an existing person ({personId}),
   // or a single-use reconnect link that refreshes an existing device's token in place ({installationId}).
   // The plaintext token is returned once; the dashboard builds the link from its own origin.
+  // Organization join link for managed (force-installed) plugins: one active at a time, plaintext returned once.
+  app.get('/api/dashboard/org-join-key', requireSuperadmin, async (c) => {
+    const [k] = await sql`select created_at, created_by, uses, last_used_at from org_join_keys where revoked_at is null`;
+    return c.json({ key: k ? { createdAt: k.created_at, createdBy: k.created_by, uses: k.uses, lastUsedAt: k.last_used_at } : null });
+  });
+  app.post('/api/dashboard/org-join-key', requireSuperadmin, async (c) => {
+    const viewer = c.get('viewer');
+    const token = ORG_KEY_PREFIX + randomBytes(24).toString('base64url');
+    await sql.begin(async (tx) => {
+      await tx`update org_join_keys set revoked_at = now() where revoked_at is null`;
+      await tx`insert into org_join_keys (secret_hash, created_by) values (${sha256(token)}, ${viewer.email})`;
+    });
+    await audit(sql, { actor: 'owner', action: 'org_key.created', userId: viewer.id });
+    return c.json({ token });
+  });
+  app.delete('/api/dashboard/org-join-key', requireSuperadmin, async (c) => {
+    const viewer = c.get('viewer');
+    const r = await sql`update org_join_keys set revoked_at = now() where revoked_at is null`;
+    if (r.count) await audit(sql, { actor: 'owner', action: 'org_key.revoked', userId: viewer.id });
+    return c.json({ ok: true });
+  });
+
   app.post('/api/dashboard/invites', async (c) => {
     const viewer = c.get('viewer');
     const accountId = z.int().positive().nullable().optional(); // which Claude account the new device will use
@@ -1118,6 +1189,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const body = z.strictObject({
       name: z.string().min(1).max(60).optional(), revoked: z.boolean().optional(),
       accountId: z.number().int().positive().nullable().optional(),
+      personId: z.number().int().positive().optional(),
     }).safeParse(await json(c));
     if (!body.success) return c.json({ error: 'invalid request' }, 400);
     const id = Number(c.req.param('id'));
@@ -1149,6 +1221,15 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
       }
       await sql`update installations set account_id = ${acct} where id = ${id}`;
       await audit(sql, { actor: 'owner', action: 'device.account_set', ...who, details: { device: dev.name, from: dev.account_label ?? null, to: label } });
+    }
+    if (body.data.personId !== undefined && body.data.personId !== personId) {
+      const to = body.data.personId;
+      if (!(await sql`select 1 from people where id = ${to}`).length) return c.json({ error: 'unknown person' }, 400);
+      if (!(await canAccessPerson(sql, viewer, to))) return c.json({ error: 'forbidden' }, 403);
+      await sql.begin((tx) => moveDevice(tx as unknown as Sql, id, personId, to));
+      await sql`update admin_alerts set acknowledged_at = now(), acknowledged_by_user_id = ${viewer.id}
+        where dedupe_key = ${`device_joined:${id}`} and acknowledged_at is null`;
+      await audit(sql, { actor: 'owner', action: 'device.person_set', ...who, personId: to, details: { device: dev.name, from: personId } });
     }
     return c.json({ ok: true });
   });

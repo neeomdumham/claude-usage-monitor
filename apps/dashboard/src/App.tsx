@@ -7,7 +7,7 @@ import { CaptureSettings, ContentPage, RecentCommits } from './Content.tsx';
 import { FlagItem, Home } from './Home.tsx';
 import {
   PLUGIN_MIGRATE_CMD, PLUGIN_UPDATE_CMD,
-  ago, call, isOutdated, lastSeen, personColors, personStatus, until,
+  ago, call, inviteLink, isOutdated, lastSeen, personColors, personStatus, until,
   type AccountCard, type AdminAlert, type AlertKind, type Analytics as AData, type GuardMode, type Meter as M, type Overview, type PolicyData,
 } from './lib.ts';
 import { Meter } from './Meter.tsx';
@@ -148,6 +148,7 @@ export function App() {
 
   const inspectAlert = (al: AdminAlert) => {
     if (al.kind === 'account_detected' || al.kind === 'unaccounted_burn') go('/accounts');
+    else if (al.kind === 'device_joined') go('/devices');
     else if (al.personId) go(`/people/${al.personId}`);
     else go('/devices');
   };
@@ -479,6 +480,11 @@ function SettingsPage({ data, onDone }: { data: Overview; onDone: () => void }) 
         </Card>
       </div>
 
+      <Card title="Organization join link"
+        sub="For a plugin your organization installs on every device through Claude Code managed settings. A device with this link joins without an invite, as a new person named after the computer, and moves to the right person on its own when its commit email matches a teammate’s.">
+        <OrgJoinLink />
+      </Card>
+
       <Card title="Allowance readings & plugin">
         {data.accounts.map((card) => {
           const mine = meters.filter((m) => m.accountId === card.id);
@@ -503,6 +509,61 @@ function SettingsPage({ data, onDone }: { data: Overview; onDone: () => void }) 
           <Copy text={PLUGIN_MIGRATE_CMD} label="Switch marketplace from GitLab to GitHub" />
         </div>
       </Card>
+    </div>
+  );
+}
+
+function OrgJoinLink() {
+  type Key = { createdAt: string; createdBy: string | null; uses: number; lastUsedAt: string | null };
+  const [key, setKey] = useState<Key | null | undefined>(undefined);
+  const [token, setToken] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    const r = await call<{ key: Key | null }>('/api/dashboard/org-join-key');
+    if (r.status === 200) setKey(r.data.key); else setFailed(true);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const act = async (method: 'POST' | 'DELETE') => {
+    setBusy(true);
+    const r = await call<{ token?: string }>('/api/dashboard/org-join-key', method);
+    setBusy(false); setFailed(r.status >= 400);
+    setToken(method === 'POST' && r.status === 200 ? r.data.token ?? null : null);
+    load();
+  };
+  const managed = token && JSON.stringify({
+    extraKnownMarketplaces: { 'usage-monitor-tools': { source: { source: 'github', repo: 'neeomdumham/claude-usage-monitor' }, autoUpdate: true } },
+    enabledPlugins: { 'usage-monitor@usage-monitor-tools': true },
+    env: { USAGE_MONITOR_JOIN_LINK: inviteLink(token) },
+  }, null, 2);
+  const btn = 'rounded-md border border-rule bg-card px-3 py-1.5 text-sm hover:bg-band disabled:opacity-50';
+  return (
+    <div className="space-y-3 text-sm">
+      {key === undefined && !failed && <p role="status" className="text-muted">Loading…</p>}
+      {key === null && <p className="text-muted">No link yet. Devices can join only with a personal invite.</p>}
+      {key && (
+        <p>
+          <Pill tone="good">On</Pill>{' '}
+          {`Created ${ago(key.createdAt)}${key.createdBy ? ` by ${key.createdBy}` : ''}; ${key.uses} device${key.uses === 1 ? '' : 's'} joined with it${key.lastUsedAt ? `, last ${ago(key.lastUsedAt)}` : ''}.`}
+        </p>
+      )}
+      {managed && (
+        <div>
+          <p className="font-medium">Add this to your managed settings (claude.ai › Organization settings › Claude Code, or your MDM). It’s shown only once.</p>
+          <Copy block text={managed} label="Managed settings with the organization join link" />
+          <p className="mt-2 text-xs text-muted">
+            Everyone in the organization can read managed settings, so anyone there can join a device with this link. Each one shows up
+            here and under Alerts. Devices that already joined keep their own token if you replace or turn off the link.
+          </p>
+        </div>
+      )}
+      {failed && <p role="alert" className="text-xs text-limit">Couldn’t reach the server. Try again.</p>}
+      <div className="flex flex-wrap gap-2">
+        <button type="button" disabled={busy} className={btn} onClick={() => act('POST')}>
+          {key ? 'Replace link' : 'Create link'}
+        </button>
+        {key && <button type="button" disabled={busy} className={btn} onClick={() => act('DELETE')}>Turn off</button>}
+      </div>
     </div>
   );
 }
@@ -588,6 +649,7 @@ const ALERT_EVENT_LABELS: [AlertKind, string][] = [
   ['unaccounted_burn', 'Unaccounted 5h quota jump (off-radar burn)'],
   ['inactive_device', 'Teammate silent past inactivity threshold'],
   ['account_detected', 'A device started using a Claude account nobody set up'],
+  ['device_joined', 'A device joined with the organization link'],
 ];
 
 function WebhookSettings({ policy, onDone }: { policy: PolicyData; onDone: () => void }) {

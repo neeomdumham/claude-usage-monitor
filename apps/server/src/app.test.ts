@@ -1007,6 +1007,40 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal((await sql`select count(*)::int as n from people where 'rafi@corp.com' = any(git_emails)`)[0].n, 0);
   });
 
+  test('org join link: devices join as new people, merge into their person by commit email, rotate and revoke', async () => {
+    const h = (e: string) => createHash('sha256').update(e).digest('hex');
+    const rafi = await enroll('Rafi');
+    await agent(rafi, '/api/agent/git-identity', { emailHash: h('rafi@corp.com') });
+    assert.equal((await owner('/api/dashboard/org-join-key', { method: 'POST' })).status, 200);
+    const { token } = await (await owner('/api/dashboard/org-join-key', { method: 'POST' })).json(); // rotates
+    assert.match(token, /^ccm_org_/);
+    assert.equal((await sql`select count(*)::int as n from org_join_keys where revoked_at is null`)[0].n, 1);
+    // Unlimited joins, each a new person; an alert per device.
+    const d1 = (await (await redeem(token)).json()).token, d2 = (await (await redeem(token)).json()).token;
+    assert.ok(d1 && d2);
+    assert.equal((await sql`select count(*)::int as n from people where from_org_key`)[0].n, 2);
+    assert.equal((await sql`select count(*)::int as n from admin_alerts where kind = 'device_joined' and acknowledged_at is null`)[0].n, 2);
+    // d1's commit email is Rafi's: it moves to Rafi, its placeholder person goes, its alert closes.
+    await agent(d1, '/api/agent/git-identity', { emailHash: h('rafi@corp.com') });
+    const [inst1] = await sql`select person_id from installations where token_hash = ${createHash('sha256').update(d1).digest('hex')}`;
+    assert.equal((await sql`select name from people where id = ${inst1.person_id}`)[0].name, 'Rafi');
+    assert.equal((await sql`select count(*)::int as n from people where from_org_key`)[0].n, 1);
+    assert.equal((await sql`select count(*)::int as n from admin_alerts where kind = 'device_joined' and acknowledged_at is null`)[0].n, 1);
+    assert.equal((await sql`select count(*)::int as n from person_email_hashes where email_hash = ${h('rafi@corp.com')}`)[0].n, 1, 'no dispute');
+    // d2's email is unknown: it stays its own person until an admin moves it.
+    await agent(d2, '/api/agent/git-identity', { emailHash: h('new@corp.com') });
+    const [inst2] = await sql`select id, person_id from installations where token_hash = ${createHash('sha256').update(d2).digest('hex')}`;
+    const [rafiRow] = await sql`select id from people where name = 'Rafi'`;
+    assert.equal((await owner(`/api/dashboard/installations/${inst2.id}`, { method: 'PATCH', body: JSON.stringify({ personId: Number(rafiRow.id) }) })).status, 200);
+    assert.equal((await sql`select count(*)::int as n from people where from_org_key`)[0].n, 0);
+    assert.equal((await sql`select count(*)::int as n from person_email_hashes where email_hash = ${h('new@corp.com')} and person_id = ${rafiRow.id}`)[0].n, 1);
+    // A revoked link joins nobody; devices that already joined keep working.
+    await owner('/api/dashboard/org-join-key', { method: 'DELETE' });
+    assert.equal((await redeem(token)).status, 401);
+    assert.equal((await agent(d2, '/api/agent/git-identity', { emailHash: h('new@corp.com') })).status, 200);
+    assert.deepEqual((await (await owner('/api/dashboard/org-join-key')).json()).key, null);
+  });
+
   test('accounts: names are unique; a hand-made account merges into the detected one; two detected ids merge and stay merged', async () => {
     const a = await enroll('Rafi'), b = await enroll('Nila');
     const [devA] = (await sql`select id from installations order by id`).map((r) => Number(r.id));

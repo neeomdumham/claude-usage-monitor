@@ -1,5 +1,5 @@
 export type GuardMode = 'off' | 'warn' | 'block';
-export type AlertKind = 'plugin_disabled' | 'outside_blocked' | 'outside_warned' | 'unaccounted_burn' | 'inactive_device' | 'account_detected';
+export type AlertKind = 'plugin_disabled' | 'outside_blocked' | 'outside_warned' | 'unaccounted_burn' | 'inactive_device' | 'account_detected' | 'device_joined';
 
 export type Viewer = {
   id: number; email: string; name: string; role: 'superadmin' | 'team_lead'; teamIds: number[];
@@ -169,7 +169,11 @@ export function describeAudit(e: AuditEvent): string {
     case 'person.git_email_unmatched': return `${who}: commit email ${d.email} unmatched, another person's device reported it too`;
     case 'invite.created': return d.reconnectDevice ? `Reconnect link created for ${d.reconnectDevice} (${who})` : `Invite link created for ${who}`;
     case 'invite.cancelled': return `Invite link for ${who} cancelled`;
-    case 'device.joined': return `${who} joined from ${d.hostname ?? 'a device'}${d.os ? ` (${d.os})` : ''}`;
+    case 'device.joined': return `${who} joined from ${d.hostname ?? 'a device'}${d.os ? ` (${d.os})` : ''}${d.orgKey ? ' with the organization link' : ''}`;
+    case 'device.person_matched': return `${dev} moved to ${who}: its commit email matched`;
+    case 'device.person_set': return `${dev} moved to ${who}`;
+    case 'org_key.created': return `Organization join link created (any older one stopped working)`;
+    case 'org_key.revoked': return `Organization join link turned off`;
     case 'device.reconnected': return `${who} reconnected ${d.hostname ?? dev} (token refreshed in place)`;
     case 'device.join_failed': return `Rejected a join attempt${d.ip ? ` from ${d.ip}` : ''}`;
     case 'device.removed': return `${dev} removed${e.person ? ` (${who})` : ''}`;

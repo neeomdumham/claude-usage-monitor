@@ -50,6 +50,23 @@ Teammates never open the dashboard.
 3. Their next session joins. Claude Code shows a one-time notice of what is collected, and the device appears
    under their name. Measuring starts with the session after that.
 
+### Install on every device (managed settings)
+
+To put the plugin on every device in your organization without per-person installs:
+
+1. In **Settings › Organization join link**, click **Create link**. It shows a managed settings snippet once.
+2. Paste it into claude.ai › Organization settings › Claude Code › Managed settings (Team or Enterprise owner), or
+   push it through your MDM. Claude Code installs the plugin at each person's next session, and their own settings
+   can't turn it off.
+3. Each device then joins with the link in `USAGE_MONITOR_JOIN_LINK`, with no invite. It shows up as a new person
+   named after the computer, plus an alert. When its commit email matches a teammate (one already enrolled, or an
+   email you mapped on the Git page), it moves to that person on its own. Otherwise rename the person, or use
+   **Devices › Move to person…**.
+
+Anyone who can read your managed settings can join a device with the link, so **Replace link** or **Turn off**
+it when needed; devices that already joined keep their own token. A personal invite in `/plugin` still wins over the
+link on a device that hasn't joined yet.
+
 The plugin needs `sh` and `curl` (Git Bash on Windows) and one of node, python3 or macOS's built-in JavaScript to
 edit settings. It changes the user's `~/.claude/settings.json` (backup kept as `settings.json.usage-monitor-backup`):
 - telemetry env vars pointing at `<monitor>/v1/logs`, with repository and entrypoint tagging;

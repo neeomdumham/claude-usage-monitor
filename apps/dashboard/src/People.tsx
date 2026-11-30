@@ -68,11 +68,11 @@ export function GitEmails({ p, onChange }: { p: Person; onChange: () => void }) 
   );
 }
 
-export function Copy({ text, label }: { text: string; label?: string }) {
+export function Copy({ text, label, block }: { text: string; label?: string; block?: boolean }) {
   const [done, setDone] = useState(false);
   return (
     <div className="mt-2 flex items-center justify-between gap-3 rounded-md border border-rule bg-band px-3 py-2">
-      <code tabIndex={0} className="overflow-x-auto text-sm whitespace-nowrap" aria-label={label}>{text}</code>
+      <code tabIndex={0} className={`overflow-x-auto text-sm ${block ? 'whitespace-pre' : 'whitespace-nowrap'}`} aria-label={label}>{text}</code>
       <button
         type="button"
         className="shrink-0 text-xs font-medium text-muted hover:text-ink"

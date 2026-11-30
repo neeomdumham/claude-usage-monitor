@@ -305,3 +305,18 @@ create table if not exists person_email_hashes (
   matched_email text, -- set when this hash credited an email automatically, so a later conflicting report can undo it
   primary key (person_id, email_hash)
 );
+
+-- One organization-wide join link, for plugins force-installed through Claude Code managed settings. Every device
+-- holding it can join, so it never names a person: each device joins as a new person (named after the hostname)
+-- that merges into the real person once the device's commit-email hash identifies them. Rotating it revokes the old one.
+create table if not exists org_join_keys (
+  id bigserial primary key,
+  secret_hash text unique not null,          -- sha256 of the whole ccm_org_ token
+  created_by text,
+  created_at timestamptz not null default now(),
+  revoked_at timestamptz,
+  uses int not null default 0,
+  last_used_at timestamptz
+);
+create unique index if not exists org_join_keys_one_active on org_join_keys ((true)) where revoked_at is null;
+alter table people add column if not exists from_org_key boolean not null default false; -- made by the org join link

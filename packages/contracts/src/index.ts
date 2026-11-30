@@ -42,6 +42,7 @@ export const ALERT_KINDS = [
   'unaccounted_burn',
   'inactive_device',
   'account_detected', // a Claude account nobody set up yet started reporting; name it on the Accounts page
+  'device_joined', // a device joined with the organization join link and no commit email matched it to a person yet
 ] as const;
 export const AlertKind = z.enum(ALERT_KINDS);
 export type AlertKind = z.infer<typeof AlertKind>;
@@ -192,9 +193,10 @@ export const Policy = z.strictObject({ revision: z.int(), data: PolicyData });
 export type Policy = z.infer<typeof Policy>;
 
 export const INVITE_PREFIX = 'ccm_inv_';
+export const ORG_KEY_PREFIX = 'ccm_org_'; // organization join link for managed (force-installed) plugins
 export const DEVICE_PREFIX = 'ccm_dev_';
 export const EnrollRequest = z.strictObject({
-  invite: z.string().regex(/^ccm_inv_[A-Za-z0-9_-]{20,80}$/),
+  invite: z.string().regex(/^ccm_(inv|org)_[A-Za-z0-9_-]{20,80}$/),
   hostname: z.string().max(100).nullish(),
   os: z.string().max(40).nullish(),
   pluginVersion: z.string().max(40).nullish(),

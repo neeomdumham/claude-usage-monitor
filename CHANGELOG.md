@@ -2,7 +2,21 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Added
+
+- **Organization join link** for plugins installed on every device through Claude Code managed settings
+  (`enabledPlugins` and `extraKnownMarketplaces`):
+  - **Settings › Organization join link** creates the link and shows a managed settings snippet with it as
+    `USAGE_MONITOR_JOIN_LINK`. One link is active at a time; replacing or turning it off leaves devices that already
+    joined untouched.
+  - A device with no token and no invite joins with the link as a new person named after the computer, with a
+    `device_joined` alert.
+  - When the device's commit-email hash belongs to exactly one other person, the device moves to that person. Its
+    placeholder person is removed and the alert closes.
+  - **Devices › Move to person…** does the same by hand.
+  - Claude Code cloud sessions (`CLAUDE_CODE_REMOTE=true`) never join with the link. Each is a fresh container
+    that would otherwise show up as another device.
+  - The plugin's invite option is no longer required. Needs `--bump-plugin`.
 
 ## 0.6.4 — 2026-11-27
 

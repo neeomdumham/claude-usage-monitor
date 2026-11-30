@@ -347,6 +347,7 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
   const [confirm, setConfirm] = useState<number | null>(null);
   const [renaming, setRenaming] = useState<{ id: number; value: string } | null>(null);
   const [reconnectInvite, setReconnectInvite] = useState<Invite | null>(null);
+  const [moving, setMoving] = useState<{ id: number; personId: number; failed?: boolean } | null>(null);
   const person = (d: Installation) => data.people.find((p) => p.id === d.personId)?.name ?? null;
   const state = (d: Installation) => d.revoked ? 'removed' : d.lastHeartbeatAt && Date.now() - Date.parse(d.lastHeartbeatAt) < 24 * 3600_000 ? 'active' : 'quiet';
   const outdated = (d: Installation) => !d.revoked && isOutdated(d.clientVersion, data.latestPluginVersion);
@@ -409,7 +410,24 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
                         </>
                       )}
                     </td>
-                    <td className="px-3">{d.personId ? <button className="hover:underline" onClick={() => go(`/people/${d.personId}`)}>{person(d)}</button> : <span className="text-muted">Before invites</span>}</td>
+                    <td className="px-3">
+                      {moving?.id === d.id ? (
+                        <form className="flex flex-wrap items-center gap-2" onSubmit={async (e) => {
+                          e.preventDefault();
+                          const r = await call(`/api/dashboard/installations/${d.id}`, 'PATCH', { personId: moving.personId });
+                          if (r.status === 200) { setMoving(null); reload(); } else setMoving({ ...moving, failed: true });
+                        }}>
+                          <select autoFocus aria-label={`Move ${d.name} to`} value={moving.personId}
+                            onChange={(e) => setMoving({ id: d.id, personId: Number(e.target.value) })}
+                            className="rounded-md border border-rule bg-paper px-2 py-1">
+                            {[...data.people].sort((a, b) => a.name.localeCompare(b.name)).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                          <button className="rounded-md bg-ink px-2.5 py-1 text-xs text-paper">Move</button>
+                          <button type="button" className="text-xs text-muted" onClick={() => setMoving(null)}>Cancel</button>
+                          {moving.failed && <span role="alert" className="text-xs text-limit">Couldn’t move it.</span>}
+                        </form>
+                      ) : d.personId ? <button className="hover:underline" onClick={() => go(`/people/${d.personId}`)}>{person(d)}</button> : <span className="text-muted">Before invites</span>}
+                    </td>
                     <td className="px-3">{d.accountLabel ?? <span className="text-muted">Not reported yet</span>}</td>
                     <td className="px-3"><Pill tone={st === 'active' ? 'good' : 'neutral'}>{st === 'active' ? 'Active' : st === 'removed' ? 'Removed' : d.lastHeartbeatAt ? 'Quiet' : 'Waiting'}</Pill></td>
                     <td className="px-3">
@@ -429,6 +447,7 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
                         <RowMenu label={`Actions for ${d.name}`} items={[
                           ...(d.personId ? [{ label: 'Reconnect device (refresh token)', onClick: () => reconnectDevice(d) }] : []),
                           { label: 'Rename', onClick: () => setRenaming({ id: d.id, value: d.name }) },
+                          ...(d.personId ? [{ label: 'Move to person…', onClick: () => setMoving({ id: d.id, personId: d.personId! }) }] : []),
                           ...(d.personId ? [{ label: 'Open person', onClick: () => go(`/people/${d.personId}`) }] : []),
                           d.revoked ? { label: 'Restore device', onClick: () => setRevoked(d.id, false) } : { label: 'Remove device', danger: true, onClick: () => setConfirm(d.id) },
                         ]} />

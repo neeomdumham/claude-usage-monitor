@@ -49,7 +49,7 @@ fresh() { RUN=$((RUN + 1)); H=$WORK/device$RUN; D=$H/data; S=$H/.claude/settings
 # Runs a hook the way Claude Code does (`sh <script>`, JSON on stdin), with this device's environment.
 hook() {
   printf '%s' "$2" | env HOME="$H" CLAUDE_CONFIG_DIR="$H/.claude" CLAUDE_PLUGIN_DATA="$D" \
-    CLAUDE_PLUGIN_OPTION_INVITE="${INVITE:-}" PATH="$P" "$SH" "$ROOT/scripts/$1"
+    CLAUDE_PLUGIN_OPTION_INVITE="${INVITE:-}" USAGE_MONITOR_JOIN_LINK="${JOIN:-}" CLAUDE_CODE_REMOTE="${REMOTE:-}" PATH="$P" "$SH" "$ROOT/scripts/$1"
 }
 start() { hook session-start.sh "{\"session_id\":\"${1:-s$TAG-$RUN}\"}"; }
 
@@ -83,6 +83,20 @@ join_failures() {
     "$(q "select coalesce(credential_id::text, 'none') from session_bindings where session_id = 's$TAG-$RUN'")" none
   INVITE=$(link "$(invite "{\"name\":\"Moved $TAG\"}")")
   has "a new link re-joins an already joined device" "$(start)" "as Moved $TAG"
+
+  # Organization join link (managed settings env): used only while the device has no token.
+  ORG=$(curl -sf -b "$WORK/jar" -X POST "$API/api/dashboard/org-join-key" | jq -r .token)
+  fresh; INVITE=; JOIN=$(link "$ORG")
+  REMOTE=true
+  eq "org link: a cloud session never joins and stays silent" "$(start)" ""
+  eq "org link: nothing stored in a cloud session" "$(ls "$D")" ""
+  REMOTE=
+  has "org link: joins with no invite" "$(start)" "connected to"
+  eq "org link: the device is a new person" \
+    "$(q "select p.from_org_key from installations i join people p on p.id = i.person_id where i.token_hash = '$(sha < "$D/token")'")" t
+  JOIN=$(link ccm_org_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
+  eq "org link: a joined device never re-joins" "$(start)" ""
+  JOIN=
 }
 
 device() {

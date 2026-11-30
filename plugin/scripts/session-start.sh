@@ -5,6 +5,10 @@
 . "$(dirname "$0")/lib.sh"
 DATA="${CLAUDE_PLUGIN_DATA:?}"
 INVITE=$(printf '%s' "${CLAUDE_PLUGIN_OPTION_INVITE:-}" | tr -d ' \r\n"\\')
+# Force-installed through managed settings: the organization's join link, used only until this device has joined.
+# Not in Claude Code cloud sessions: each is a fresh container that would join as yet another device.
+[ "${CLAUDE_CODE_REMOTE:-}" = true ] && [ -z "$INVITE" ] && [ ! -s "$DATA/token" ] && exit 0
+[ -n "$INVITE" ] || [ -s "$DATA/token" ] || INVITE=$(printf '%s' "${USAGE_MONITOR_JOIN_LINK:-}" | tr -d ' \r\n"\\')
 # Single source of truth: the release job checks the tag against plugin.json too.
 VERSION=plugin-$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$HERE/../.claude-plugin/plugin.json")
 TRANSPARENCY=https://github.com/neeomdumham/claude-usage-monitor/blob/main/TRANSPARENCY.md
@@ -24,7 +28,7 @@ if [ ! -s "$DATA/token" ] || { [ -n "$INVITE" ] && [ "$(cat "$DATA/invite_fp" 2>
     https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*) ;;
     *) say "that invite link doesn't look right (expected https://.../join#ccm_inv_...). Ask your admin for a new one" ;;
   esac
-  case "$CODE" in ccm_inv_*) ;; *) say "that invite link is incomplete. Copy the whole link, including the part after #" ;; esac
+  case "$CODE" in ccm_inv_*|ccm_org_*) ;; *) say "that invite link is incomplete. Copy the whole link, including the part after #" ;; esac
   case "$CODE" in *[!A-Za-z0-9_-]*) say "that invite link is malformed. Ask your admin for a new one" ;; esac
   HOST=$(hostname 2>/dev/null || uname -n); HOST=$(printf '%s' "$HOST" | sed 's/\.local$//' | clean)
   OS=$(uname -s 2>/dev/null | clean 40)
