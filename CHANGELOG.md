@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.6.5 — 2026-11-30
+
 ### Added
 
 - **Organization join link** for plugins installed on every device through Claude Code managed settings
