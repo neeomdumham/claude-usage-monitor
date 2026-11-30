@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Fixed
+
+- The managed settings snippet now names the marketplace by its git URL. With the `github` shorthand, Claude Code
+  ignored the marketplace on devices installed with the README command ("source doesn't match"), so the plugin
+  stopped loading and updating there.
 
 ## 0.6.5 — 2026-11-30
 

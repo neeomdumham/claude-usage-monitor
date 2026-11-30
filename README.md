@@ -67,6 +67,10 @@ Anyone who can read your managed settings can join a device with the link, so **
 it when needed; devices that already joined keep their own token. A personal invite in `/plugin` still wins over the
 link on a device that hasn't joined yet.
 
+Keep the marketplace source exactly as the snippet writes it (`"source": "git"` with the `.git` URL). Claude Code
+ignores a marketplace whose registered source differs from its managed entry, and the plugin then fails to load with
+"added but ignored. Its source doesn't match". Devices installed with the command above registered that URL.
+
 The plugin needs `sh` and `curl` (Git Bash on Windows) and one of node, python3 or macOS's built-in JavaScript to
 edit settings. It changes the user's `~/.claude/settings.json` (backup kept as `settings.json.usage-monitor-backup`):
 - telemetry env vars pointing at `<monitor>/v1/logs`, with repository and entrypoint tagging;

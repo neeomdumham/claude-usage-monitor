@@ -531,8 +531,10 @@ function OrgJoinLink() {
     setToken(method === 'POST' && r.status === 200 ? r.data.token ?? null : null);
     load();
   };
+  // The git URL form, not `{source: 'github', repo}`: Claude Code ignores a marketplace whose source differs from its
+  // managed entry, and devices installed with the README command registered this exact URL.
   const managed = token && JSON.stringify({
-    extraKnownMarketplaces: { 'usage-monitor-tools': { source: { source: 'github', repo: 'neeomdumham/claude-usage-monitor' }, autoUpdate: true } },
+    extraKnownMarketplaces: { 'usage-monitor-tools': { source: { source: 'git', url: 'https://github.com/neeomdumham/claude-usage-monitor.git' }, autoUpdate: true } },
     enabledPlugins: { 'usage-monitor@usage-monitor-tools': true },
     env: { USAGE_MONITOR_JOIN_LINK: inviteLink(token) },
   }, null, 2);
