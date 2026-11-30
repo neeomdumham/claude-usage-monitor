@@ -152,8 +152,12 @@ for (const [pi, p] of TEAM.entries()) {
   }
 }
 for (let c = 0; c < 18; c++) {
+  const repo = pick(WORK), email = pick(['contractor@agency.io', 'ops-bot@northwind.dev']), at = new Date(now - rnd() * 28 * DAY);
+  // The first one always lands in the current window: the draw above shifts with the weekday (see `weekend`), and the
+  // e2e mapping check needs an unmapped author inside the page's range on any date.
   await sql`insert into git_commits (repo, sha, author_email, committed_at, additions, deletions)
-    values (${pick(WORK)}, ${sha(`ext${c}`)}, ${pick(['contractor@agency.io', 'ops-bot@northwind.dev'])}, ${new Date(now - rnd() * 28 * DAY)}, ${Math.round(rnd() * 200)}, ${Math.round(rnd() * 80)})`;
+    values (${repo}, ${sha(`ext${c}`)}, ${c === 0 ? 'contractor@agency.io' : email}, ${c === 0 ? new Date(now - 3 * 3600_000) : at},
+      ${Math.round(rnd() * 200)}, ${Math.round(rnd() * 80)})`;
 }
 // Captured content: a few made-up items per person's first device, as if capture had been on for a day.
 const SAMPLES: [string, string, string | null, string | null, string | null][] = [
