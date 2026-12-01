@@ -46,9 +46,9 @@ const agent = (token: string, path: string, body?: unknown) =>
 
 const invite = async (body: object) => (await owner('/api/dashboard/invites', { method: 'POST', body: JSON.stringify(body) })).json();
 let ipSeq = 0; // the enroll rate limiter lives as long as the app, so each call gets its own address
-const redeem = (token: string, ip = `10.1.${++ipSeq >> 8}.${ipSeq & 255}`) => app.request('/api/enroll', {
+const redeem = (token: string, ip = `10.1.${++ipSeq >> 8}.${ipSeq & 255}`, hostname = 'mbp') => app.request('/api/enroll', {
   method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': ip },
-  body: JSON.stringify({ invite: token, hostname: 'mbp', os: 'Darwin', pluginVersion: 'plugin-test' }),
+  body: JSON.stringify({ invite: token, hostname, os: 'Darwin', pluginVersion: 'plugin-test' }),
 });
 /** New person + one device; returns that device's token. */
 async function enroll(name: string): Promise<string> {
@@ -129,8 +129,8 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
 
   test('two devices of one person rank as one row; a token used by two people is flagged', async () => {
     const inv = await invite({ name: 'Rafi' });
-    const office = (await (await redeem(inv.token)).json()).token;
-    const home = (await (await redeem(inv.token)).json()).token;
+    const office = (await (await redeem(inv.token, undefined, 'office')).json()).token;
+    const home = (await (await redeem(inv.token, undefined, 'home')).json()).token;
     const other = await enroll('Nila');
     await agent(office, '/api/agent/events', { events: [ev('r1', FP_A)], snapshots: [snap('seven_day', 5, nowSec() + 3600)] });
     await agent(home, '/api/agent/events', { events: [ev('r2', FP_B)], snapshots: [] });
@@ -1039,6 +1039,26 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal((await redeem(token)).status, 401);
     assert.equal((await agent(d2, '/api/agent/git-identity', { emailHash: h('new@corp.com') })).status, 200);
     assert.deepEqual((await (await owner('/api/dashboard/org-join-key')).json()).key, null);
+  });
+
+  test('a computer that joins again replaces its old device row; naming an org-link person closes its alert', async () => {
+    const live = async (name: string) => (await sql`select i.id, i.hostname from installations i join people p on p.id = i.person_id
+      where p.name = ${name} and i.revoked_at is null order by i.id`).map((r) => r.hostname as string);
+    const inv = await invite({ name: 'Rafi' });
+    await redeem(inv.token, undefined, 'office');
+    await redeem(inv.token, undefined, 'home');
+    assert.deepEqual(await live('Rafi'), ['office', 'home'], 'different computers are both kept');
+    await redeem((await invite({ personId: Number((await sql`select id from people where name = 'Rafi'`)[0].id) })).token, undefined, 'office');
+    assert.deepEqual(await live('Rafi'), ['home', 'office'], 'office joined again: its old row is removed');
+    assert.equal((await sql`select count(*)::int as n from audit_log where action = 'device.replaced'`)[0].n, 1);
+    // Org link: the alert closes once the admin names the new person.
+    const { token } = await (await owner('/api/dashboard/org-join-key', { method: 'POST' })).json();
+    await redeem(token, undefined, 'new-mac');
+    const [p] = await sql`select id from people where name = 'new-mac'`;
+    const open = async () => (await sql`select count(*)::int as n from admin_alerts where kind = 'device_joined' and acknowledged_at is null`)[0].n;
+    assert.equal(await open(), 1);
+    assert.equal((await owner(`/api/dashboard/people/${p.id}`, { method: 'PATCH', body: JSON.stringify({ name: 'Sakib' }) })).status, 200);
+    assert.equal(await open(), 0);
   });
 
   test('accounts: names are unique; a hand-made account merges into the detected one; two detected ids merge and stay merged', async () => {

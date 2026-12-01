@@ -177,6 +177,7 @@ export function describeAudit(e: AuditEvent): string {
     case 'device.reconnected': return `${who} reconnected ${d.hostname ?? dev} (token refreshed in place)`;
     case 'device.join_failed': return `Rejected a join attempt${d.ip ? ` from ${d.ip}` : ''}`;
     case 'device.removed': return `${dev} removed${e.person ? ` (${who})` : ''}`;
+    case 'device.replaced': return `${dev} removed: the same computer joined again (${who})`;
     case 'device.restored': return `${dev} restored${e.person ? ` (${who})` : ''}`;
     case 'device.renamed': return `Device ${d.from} renamed to ${d.to}`;
     case 'device.account_set': return `${dev} set to Claude account ${d.to ?? 'none'}${d.from ? ` (was ${d.from})` : ''}`;

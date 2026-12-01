@@ -20,7 +20,17 @@ clean() { tr -cd 'A-Za-z0-9 ._-' | cut -c1-"${1:-60}"; } # safe inside JSON stri
 
 # --- 1. join: once per invite link. The server URL is the link's origin; the secret is after '#'. ---
 INVITE_FP=$(printf '%s' "$INVITE" | sha256)
-if [ ! -s "$DATA/token" ] || { [ -n "$INVITE" ] && [ "$(cat "$DATA/invite_fp" 2>/dev/null)" != "$INVITE_FP" ]; }; then
+must_join() { [ ! -s "$DATA/token" ] || { [ -n "$INVITE" ] && [ "$(cat "$DATA/invite_fp" 2>/dev/null)" != "$INVITE_FP" ]; }; }
+if must_join; then
+  # Sessions starting together (an IDE and a terminal, several tabs) would each join and leave one device per session.
+  # One holds the lock and joins; the others skip this session and use its token from the next one. A lock left by a
+  # killed hook is cleared after 2 minutes.
+  find "$DATA/join.lock" -maxdepth 0 -mmin +2 -exec rmdir {} \; 2>/dev/null
+  mkdir "$DATA/join.lock" 2>/dev/null || exit 0
+  trap 'rmdir "$DATA/join.lock" 2>/dev/null' EXIT
+  must_join && JOINING=1 || { rmdir "$DATA/join.lock"; trap - EXIT; } # another session finished joining just before
+fi
+if [ -n "${JOINING:-}" ]; then
   [ -n "$INVITE" ] || say "paste the invite link from your team admin in /plugin (usage-monitor > Configure options), then restart Claude Code"
   SERVER=${INVITE%%/join#*}
   CODE=${INVITE#*/join#}

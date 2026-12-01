@@ -376,12 +376,14 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
         <Card
           className="mt-5"
           title={`${count('outdated')} device${count('outdated') === 1 ? '' : 's'} running a deprecated plugin`}
-          sub={`Latest plugin is v${data.latestPluginVersion}. Teammates who originally installed from GitLab must switch the marketplace to GitHub once, then restart Claude Code:`}
+          sub={`Latest plugin is v${data.latestPluginVersion}. Most update on their own at the next restart of Claude Code. If one stays behind, its owner runs this and restarts:`}
         >
-          <Copy text={PLUGIN_MIGRATE_CMD} label="Switch marketplace to GitHub and update plugin" />
+          <Copy text={PLUGIN_UPDATE_CMD} label="Update plugin command" />
           <p className="mt-3 text-xs text-muted">
-            Already on GitHub? Run <code>{PLUGIN_UPDATE_CMD}</code> and restart Claude Code.
+            If that says the marketplace isn't found, the device was installed from the old GitLab repository. Switch it
+            to GitHub once instead:
           </p>
+          <Copy text={PLUGIN_MIGRATE_CMD} label="Switch marketplace to GitHub and update plugin" />
         </Card>
       )}
       <Card className="mt-5">

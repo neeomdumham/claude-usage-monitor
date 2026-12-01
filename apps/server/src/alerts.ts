@@ -311,7 +311,8 @@ export async function alertAccountDetected(sql: Sql, f: typeof fetch, policy: Po
   });
 }
 
-/** A device joined with the organization join link. Closed by itself when its commit email finds its person. */
+/** A device joined with the organization join link. Closes when its commit email finds its person, or when an admin
+ *  renames that person, sets their team or moves the device. */
 export async function alertOrgDeviceJoined(sql: Sql, f: typeof fetch, policy: PolicyData, instId: number) {
   const [r] = await sql`select name, person_id, hostname, os from installations where id = ${instId}`;
   if (!r) return;
@@ -325,7 +326,7 @@ export async function alertOrgDeviceJoined(sql: Sql, f: typeof fetch, policy: Po
     personName: null,
     deviceName: r.name as string,
     title: `${r.name} joined with the organization link`,
-    message: `${r.name}${r.os ? ` (${r.os})` : ''} joined through the organization join link and is listed as a new person named after the device. If its commit email matches a teammate it moves to them on its own and this alert closes; otherwise rename that person and set their team, or move the device to the right person on the Devices page.`,
+    message: `${r.name}${r.os ? ` (${r.os})` : ''} joined through the organization join link and is listed as a new person named after the device. If its commit email matches a teammate it moves to them on its own and this alert closes; otherwise rename that person or set their team, or move the device to the right person on the Devices page. Any of those closes this alert.`,
     details: { hostname: r.hostname ?? null },
   });
 }

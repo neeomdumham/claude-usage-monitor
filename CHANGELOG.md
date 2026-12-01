@@ -7,6 +7,13 @@
 - The managed settings snippet now names the marketplace by its git URL. With the `github` shorthand, Claude Code
   ignored the marketplace on devices installed with the README command ("source doesn't match"), so the plugin
   stopped loading and updating there.
+- Claude Code sessions that start together on a new device (an IDE and a terminal, several tabs) join once.
+  Before, each joined, leaving the same computer as two or three devices and people. Plugin change.
+- A computer that joins again (plugin data wiped, reinstalled, a new link) replaces its old device row for the same
+  person, hostname and OS. The old row no longer shows as Needs update or Quiet, and its history stays.
+- An organization link's "joined" alert closes when an admin renames that person or sets their team, as the alert
+  already said it would.
+- The Devices page's Needs update card leads with the normal update command; the GitLab switch is the fallback.
 
 ## 0.6.5 — 2026-11-30
 

@@ -96,6 +96,11 @@ join_failures() {
     "$(q "select p.from_org_key from installations i join people p on p.id = i.person_id where i.token_hash = '$(sha < "$D/token")'")" t
   JOIN=$(link ccm_org_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
   eq "org link: a joined device never re-joins" "$(start)" ""
+  JOIN=$(link "$ORG"); fresh
+  HOSTS=$(q "select count(*) from installations")
+  start a >/dev/null & start b >/dev/null & start c >/dev/null & wait
+  eq "org link: sessions starting together join once" "$(q "select count(*) - $HOSTS from installations")" 1
+  eq "org link: the join lock is released" "$(ls -d "$D/join.lock" 2>/dev/null)" ""
   JOIN=
 }
 

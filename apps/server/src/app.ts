@@ -82,6 +82,24 @@ async function moveDevice(tx: Sql, instId: number, from: number | null, to: numb
   await tx`delete from people p where p.id = ${from} and p.from_org_key
     and not exists (select 1 from installations where person_id = p.id)
     and not exists (select 1 from invites where person_id = p.id)`;
+  await retireReplaced(tx, instId);
+}
+
+/**
+ * A computer that joins again (plugin data wiped, reinstalled, a second link) is a new device row. Its older rows for
+ * the same person, hostname and OS are removed so they stop showing as quiet, outdated or inactive. Their history stays.
+ */
+async function retireReplaced(tx: Sql, instId: number) {
+  const gone = await tx`
+    update installations o set revoked_at = now()
+    from installations n
+    where n.id = ${instId} and o.id <> n.id and o.revoked_at is null and o.person_id = n.person_id
+      and o.hostname is not distinct from n.hostname and o.os is not distinct from n.os and n.hostname is not null
+    returning o.id, o.name, o.person_id`;
+  for (const g of gone) {
+    await audit(tx, { actor: 'system', action: 'device.replaced', personId: Number(g.person_id), installationId: Number(g.id),
+      details: { device: g.name, by: instId } });
+  }
 }
 
 export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch }: AppConfig) {
@@ -199,6 +217,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
             ${ip === 'direct' ? null : ip}, ${pluginVersion ?? null}, ${inv.account_id})
           returning id`;
         instId = Number(inst.id);
+        await retireReplaced(tx as unknown as Sql, instId);
       }
       const [p] = await tx`select name from people where id = ${inv.person_id}`;
       return { installationId: instId, token, person: p.name as string, personId: Number(inv.person_id), reconnected, orgKey: false };
@@ -982,6 +1001,10 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
       await sql`update people set name = ${body.data.name} where id = ${id}`;
       await audit(sql, { actor: 'owner', action: 'person.renamed', userId: viewer.id, personId: id, details: { from: old.name, to: body.data.name } });
     }
+    // Naming or placing a person the org link created is the admin handling its "joined" alert.
+    await sql`update admin_alerts set acknowledged_at = now(), acknowledged_by_user_id = ${viewer.id}
+      where kind = 'device_joined' and acknowledged_at is null
+        and installation_id in (select id from installations where person_id = ${id})`;
     return c.json({ ok: true });
   });
 
