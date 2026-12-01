@@ -320,3 +320,11 @@ create table if not exists org_join_keys (
 );
 create unique index if not exists org_join_keys_one_active on org_join_keys ((true)) where revoked_at is null;
 alter table people add column if not exists from_org_key boolean not null default false; -- made by the org join link
+
+-- When this server first shipped each plugin version, so a new release gets a day to auto-update before devices still
+-- on the previous one show as Needs update (see expectedPluginVersion in app.ts).
+create table if not exists plugin_releases (
+  version text primary key check (version ~ '^\d+\.\d+\.\d+$'),
+  first_seen_at timestamptz not null default now()
+);
+create index if not exists usage_events_installation_time on usage_events (installation_id, event_time);

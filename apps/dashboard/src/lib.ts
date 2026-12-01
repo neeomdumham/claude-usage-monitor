@@ -34,7 +34,7 @@ export type Row = {
 };
 export type Installation = {
   id: number; name: string; personId: number | null; hostname: string | null; os: string | null;
-  joinedIp: string | null; joinedAt: string; lastHeartbeatAt: string | null; clientVersion: string | null;
+  joinedIp: string | null; joinedAt: string; lastHeartbeatAt: string | null; lastSeenAt: string | null; clientVersion: string | null;
   appliedPolicyRevision: number | null; queueDepth: number; droppedCount: number; revoked: boolean;
   capabilities: Record<string, boolean>;
   accountId: number | null; accountLabel: string | null; // the Claude account this device last reported
@@ -220,12 +220,12 @@ export function personStatus(p: Person, devices: Installation[]): PersonStatus {
     if (p.openInvite) return { label: 'Invited', tone: 'info', key: 'invited' };
     return mine.length ? { label: 'Removed', tone: 'neutral', key: 'removed' } : { label: 'Not set up', tone: 'warn', key: 'notset' };
   }
-  const last = Math.max(0, ...live.map((d) => (d.lastHeartbeatAt ? Date.parse(d.lastHeartbeatAt) : 0)));
+  const last = Math.max(0, ...live.map((d) => (d.lastSeenAt ? Date.parse(d.lastSeenAt) : 0)));
   if (!last) return { label: 'Joined', tone: 'info', key: 'active' };
   return Date.now() - last < 7 * 86400_000 ? { label: 'Active', tone: 'good', key: 'active' } : { label: 'Quiet', tone: 'neutral', key: 'quiet' };
 }
 export const lastSeen = (devices: Installation[]) => {
-  const t = Math.max(0, ...devices.filter((d) => d.lastHeartbeatAt).map((d) => Date.parse(d.lastHeartbeatAt!)));
+  const t = Math.max(0, ...devices.filter((d) => d.lastSeenAt).map((d) => Date.parse(d.lastSeenAt!)));
   return t ? new Date(t).toISOString() : null;
 };
 

@@ -218,6 +218,8 @@ device() {
   mkdir -p "$WORK_REPO" "$OUT_REPO" "$NO_REPO"
   git -C "$WORK_REPO" init -q && git -C "$WORK_REPO" remote add origin git@github.com:Tulip-Tech/lolerflow.git
   git -C "$OUT_REPO" init -q && git -C "$OUT_REPO" remote add origin https://github.com/personal/side-proj.git
+  ALIAS_REPO="$H/repos/work-alias"; mkdir -p "$ALIAS_REPO" # an SSH host alias for a second GitHub account
+  git -C "$ALIAS_REPO" init -q && git -C "$ALIAS_REPO" remote add origin git@github.com-work:Tulip-Tech/lolerflow.git
 
   policy '{"workNamespaces":["github.com/tulip-tech/"],"outsideRepoMode":"warn","noRepoMode":"off"}'
   start "$SID-guard-warn" >/dev/null
@@ -232,6 +234,8 @@ device() {
   rc=$?
   eq "repo guard block: allowed work repo exits 0" "$rc" 0
   eq "repo guard block: allowed work repo is silent" "$out" ""
+  out=$(hook classify-prompt.sh "{\"session_id\":\"$SID\",\"cwd\":\"$ALIAS_REPO\",\"prompt\":\"fix bug\"}" 2>&1)
+  eq "repo guard block: a work repo behind an SSH host alias is allowed" "$?:$out" "0:"
 
   out=$(hook classify-prompt.sh "{\"session_id\":\"$SID\",\"cwd\":\"$OUT_REPO\",\"prompt\":\"build my side app\"}" 2>&1)
   rc=$?

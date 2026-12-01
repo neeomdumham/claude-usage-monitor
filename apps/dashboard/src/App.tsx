@@ -434,7 +434,7 @@ function PersonPage({ id, data, a, range, go, reload }: { id: number; data: Over
                       <span>{d.name}</span>
                       {!d.revoked && isOutdated(d.clientVersion, data.latestPluginVersion) && <Pill tone="warn">Needs update</Pill>}
                     </p>
-                    <p className="text-xs text-muted">{[d.accountLabel ?? 'account not reported yet', d.os, d.clientVersion ? d.clientVersion.replace(/^plugin-/, 'plugin ') : 'legacy / unknown plugin', d.lastHeartbeatAt ? `last session ${ago(d.lastHeartbeatAt)}` : 'no session yet'].filter(Boolean).join(', ')}</p>
+                    <p className="text-xs text-muted">{[d.accountLabel ?? 'account not reported yet', d.os, d.clientVersion ? d.clientVersion.replace(/^plugin-/, 'plugin ') : 'legacy / unknown plugin', d.lastSeenAt ? `last seen ${ago(d.lastSeenAt)}` : 'not seen yet'].filter(Boolean).join(', ')}</p>
                   </div>
                   <button
                     type="button"

@@ -261,6 +261,8 @@ export async function detectUnaccountedBurn(
   prev: { usedPct: number; observedAt: Date } | null, accountId: number | null = null,
 ) {
   if (s.meterKey !== 'five_hour' || policy.unaccountedJumpPct <= 0 || !prev) return;
+  // Unattributed readings may come from several seats once accounts are detected (see inAccounts): no series to compare.
+  if (accountId === null && (await sql`select 1 from accounts where account_key is not null limit 1`).length) return;
   const delta = Math.round((s.usedPercentage - prev.usedPct) * 100) / 100;
   if (delta < policy.unaccountedJumpPct) return;
 

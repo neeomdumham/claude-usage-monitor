@@ -506,8 +506,23 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal(seen.filter((u) => u.includes('/orgs/Tulip-Tech/repos')).length, seen.slice(0, before).filter((u) => u.includes('/orgs/Tulip-Tech/repos')).length + 1);
   });
 
+  test('a device using Claude Code in sessions without hooks still counts as seen', async () => {
+    const t = await enroll('Katib');
+    const [{ id }] = await sql`update installations set last_heartbeat_at = now() - interval '3 days' where token_hash is not null returning id`;
+    await agent(t, '/api/agent/events', { events: [ev('ide-1', null)], snapshots: [] });
+    const d = (await overview()).installations.find((x: any) => x.id === Number(id));
+    assert.ok(Date.now() - Date.parse(d.lastSeenAt) < 3600_000, 'telemetry counts as seen');
+    assert.ok(Date.now() - Date.parse(d.lastHeartbeatAt) > 2 * 86400_000);
+  });
+
   test('overview reports the plugin version from plugin.json', async () => {
     const { version } = JSON.parse(readFileSync(new URL('../../../plugin/.claude-plugin/plugin.json', import.meta.url), 'utf8'));
+    assert.equal((await (await owner('/api/dashboard/overview')).json()).latestPluginVersion, version);
+    // A release gets a day before devices on the previous version show as Needs update.
+    await sql`update plugin_releases set first_seen_at = now() - interval '2 hours' where version = ${version}`;
+    await sql`insert into plugin_releases (version, first_seen_at) values ('0.0.1', now() - interval '3 days'), ('0.0.2', now() - interval '2 days')`;
+    assert.equal((await (await owner('/api/dashboard/overview')).json()).latestPluginVersion, '0.0.2');
+    await sql`update plugin_releases set first_seen_at = now() - interval '25 hours' where version = ${version}`;
     assert.equal((await (await owner('/api/dashboard/overview')).json()).latestPluginVersion, version);
   });
 
@@ -901,6 +916,19 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal(burn.length, 1);
     assert.match(burn[0].title, /Seat A/);
     assert.equal(burn[0].teamId, team.id, 'the owner team sees its own account\'s ghost burn');
+  });
+
+  test('accounts: once accounts are detected, devices with no account never pose as one meter or raise ghost burn', async () => {
+    const known = await enroll('Rafi'), x = await enroll('Env Token 1'), y = await enroll('Env Token 2');
+    await otlpPost(known, '/v1/logs', acctLog(UUID_A, 'ra1'));
+    await setPolicy({ unaccountedJumpPct: 15 });
+    const reset = nowSec() + 18000; // two seats whose 5h windows end on the same hour
+    await agent(x, '/api/agent/events', { events: [], snapshots: [snap('five_hour', 11, reset)] });
+    await agent(y, '/api/agent/events', { events: [], snapshots: [snap('five_hour', 34, reset)] });
+    const o = await overview();
+    assert.deepEqual(o.meters.map((m: any) => m.accountId), [], 'no Unattributed meter mixing two seats');
+    assert.ok(!o.accounts.some((a: any) => a.id === null));
+    assert.equal((await (await owner('/api/dashboard/alerts')).json()).alerts.filter((a: any) => a.kind === 'unaccounted_burn').length, 0);
   });
 
   test('accounts: leads see only accounts their teams own or use, and other teams only as a total', async () => {

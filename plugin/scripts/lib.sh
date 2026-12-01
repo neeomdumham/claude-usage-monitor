@@ -31,7 +31,9 @@ normalize_repo() {
     -e 's/^([^\/:]+):([^0-9])/\1\/\2/' \
     -e 's/\/+$//' \
     -e 's/\.git$//' \
-    -e 's/\/+$//' | tr '[:upper:]' '[:lower:]'
+    -e 's/\/+$//' | tr '[:upper:]' '[:lower:]' |
+    # An SSH host alias for a second account (git@github.com-work:org/repo) is still that host.
+    sed -E 's/^(github\.com|gitlab\.com|bitbucket\.org)[-_][^\/]*\//\1\//'
 }
 
 # Walk up from a path until an existing directory is found (handles not-yet-created subdirectories).

@@ -122,7 +122,7 @@ export function AccountsPage({ data, go, reload }: { data: Overview; go: Go; rel
               <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <span className="text-sm">
                   <span className="font-medium">{personName(d.personId) ?? d.name}</span>
-                  <span className="text-muted">, {d.name}, seen {d.lastHeartbeatAt ? ago(d.lastHeartbeatAt) : 'never'}</span>
+                  <span className="text-muted">, {d.name}, seen {d.lastSeenAt ? ago(d.lastSeenAt) : 'never'}</span>
                 </span>
                 <select aria-label={`Claude account for ${d.name}`} value="" disabled={!rows?.length}
                   onChange={(e) => e.target.value && assign(d.id, d.name, Number(e.target.value))}

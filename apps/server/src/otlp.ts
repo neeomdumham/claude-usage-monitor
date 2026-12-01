@@ -46,7 +46,8 @@ export function normalizeRepo(u: unknown): string | null {
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
     .replace(/^[^@/]*@/, '')
     .replace(/^([^/:]+):(?!\d)/, '$1/') // scp-style git@host:owner/repo
-    .replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase();
+    .replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase()
+    .replace(/^(github\.com|gitlab\.com|bitbucket\.org)[-_][^/]*\//, '$1/'); // SSH host alias: git@github.com-work:org/repo
   return s && s.length <= 200 ? s : null;
 }
 

@@ -40,6 +40,28 @@ const ENROLL_FAILS = { max: 5, windowMs: 15 * 60_000 };
 export async function migrate(sql: Sql) {
   await sql.unsafe(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
   await sql`insert into policies (data) select ${sql.json(DEFAULT_POLICY)} where not exists (select 1 from policies)`;
+  if (PLUGIN_VERSION && /^\d+\.\d+\.\d+$/.test(PLUGIN_VERSION)) {
+    // First boot with the table: the versions devices already run count as long released.
+    await sql`insert into plugin_releases (version, first_seen_at)
+      select distinct substring(client_version from '^plugin-(\d+\.\d+\.\d+)$'), '-infinity'::timestamptz from installations
+      where client_version ~ '^plugin-\d+\.\d+\.\d+$' and not exists (select 1 from plugin_releases)
+      on conflict do nothing`;
+    await sql`insert into plugin_releases (version) values (${PLUGIN_VERSION}) on conflict do nothing`;
+  }
+}
+
+/**
+ * The plugin version devices are expected to run: the newest this server has shipped for at least a day. Plugin
+ * updates apply at the next Claude Code restart, so right after a release every device would otherwise show as
+ * Needs update. Falls back to the shipped version.
+ */
+async function expectedPluginVersion(sql: Sql) {
+  if (!PLUGIN_VERSION || !/^\d+\.\d+\.\d+$/.test(PLUGIN_VERSION)) return PLUGIN_VERSION;
+  const [r] = await sql`select version from plugin_releases
+    where first_seen_at <= now() - interval '1 day'
+      and string_to_array(version, '.')::int[] <= string_to_array(${PLUGIN_VERSION}, '.')::int[]
+    order by string_to_array(version, '.')::int[] desc limit 1`;
+  return (r?.version as string | undefined) ?? PLUGIN_VERSION;
 }
 
 export async function currentPolicy(sql: Sql) {
@@ -479,13 +501,16 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
 
     const installations = (await sql`
       select i.id, i.name, i.person_id, i.hostname, i.os, i.joined_ip, i.created_at, i.last_heartbeat_at, i.applied_policy_revision,
-        i.capabilities, i.client_version, i.queue_depth, i.dropped_count, i.revoked_at, i.account_id, a.label as account_label
+        i.capabilities, i.client_version, i.queue_depth, i.dropped_count, i.revoked_at, i.account_id, a.label as account_label,
+        greatest(i.last_heartbeat_at, (select max(event_time) from usage_events where installation_id = i.id)) as last_seen_at
       from installations i left join people p on p.id = i.person_id left join accounts a on a.id = i.account_id
       where (${all} or p.team_id = any(${tids}::bigint[]))
       order by i.id`).map((i) => ({
       id: Number(i.id), name: i.name, personId: i.person_id === null ? null : Number(i.person_id),
       hostname: i.hostname, os: i.os, joinedIp: i.joined_ip, joinedAt: i.created_at.toISOString(),
       lastHeartbeatAt: i.last_heartbeat_at?.toISOString() ?? null,
+      // Heartbeat or telemetry, whichever is newer: sessions where Claude Code skipped the plugin's hooks still count.
+      lastSeenAt: (i.last_seen_at as Date | null)?.toISOString() ?? null,
       appliedPolicyRevision: i.applied_policy_revision, capabilities: i.capabilities,
       clientVersion: i.client_version, queueDepth: i.queue_depth, droppedCount: i.dropped_count,
       revoked: i.revoked_at !== null,
@@ -525,7 +550,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
       memberCount: t.member_count as number, leadNames: t.lead_names as string[],
     }));
 
-    return c.json({ viewer, teams, policy, meters, accounts, window, ranking, installations, people, latestPluginVersion: PLUGIN_VERSION });
+    return c.json({ viewer, teams, policy, meters, accounts, window, ranking, installations, people, latestPluginVersion: await expectedPluginVersion(sql) });
   });
 
   // ---------- teams & dashboard admins ----------

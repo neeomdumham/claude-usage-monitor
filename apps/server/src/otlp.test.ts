@@ -65,6 +65,7 @@ test('repo remotes normalize and never keep embedded credentials', () => {
   assert.equal(normalizeRepo('https://oauth2:glpat-SECRET@gitlab.com/Office/API.git'), 'gitlab.com/office/api');
   assert.equal(normalizeRepo('git@gitlab.com:office/api.git'), 'gitlab.com/office/api');
   assert.equal(normalizeRepo('ssh://git@host:2222/team/x'), 'host:2222/team/x');
+  assert.equal(normalizeRepo('git@github.com-wtv:World-Television/portal.git'), 'github.com/world-television/portal');
   assert.equal(normalizeRepo(''), null);
 });
 

@@ -2,12 +2,30 @@
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.6.8 — 2026-12-01
+
 ### Fixed
 
 - "Plugin hooks disabled" no longer fires for a single session without hooks. The VS Code extension and Claude
   Desktop sometimes start a session without running the plugin, on devices where it runs fine in other sessions,
   and the alert fired 90 seconds after the last heartbeat. It now fires only when a device has sent no heartbeat
   for a day while its telemetry keeps arriving, which is what a disabled or broken plugin looks like.
+- Devices with no detected Claude account no longer pose as one account. Claude Code reports the account only when
+  it's signed in through `/login`, so devices on an environment token or an API key send none, and their readings
+  were pooled into one "Unattributed" meter. That meter jumped between seats, and two seats whose windows end on the
+  same hour raised "unaccounted 5h allowance jump" alerts (11% to 34% in 4 seconds). Once any account is detected,
+  those readings stay out of meters, ranges and ghost-burn checks until the device is put on an account on the
+  Accounts page.
+- A repository behind an SSH host alias (`git@github.com-work:org/repo`, a common setup for a second GitHub account)
+  is matched as `github.com/org/repo`. Before, the alias made every such repo look outside the work namespaces.
+  Plugin change.
+- A new plugin release no longer marks every device as Needs update at once. Updates apply at the next Claude Code
+  restart, so devices get a day before the previous version counts as outdated.
+- Devices count as seen when their telemetry arrives, not only when the plugin's session hook runs. A device used
+  in VS Code or Claude Desktop sessions that skipped the hook showed as Quiet while in use. The Devices column is
+  now "Last seen".
 
 ## 0.6.7 — 2026-12-01
 

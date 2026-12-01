@@ -349,7 +349,7 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
   const [reconnectInvite, setReconnectInvite] = useState<Invite | null>(null);
   const [moving, setMoving] = useState<{ id: number; personId: number; failed?: boolean } | null>(null);
   const person = (d: Installation) => data.people.find((p) => p.id === d.personId)?.name ?? null;
-  const state = (d: Installation) => d.revoked ? 'removed' : d.lastHeartbeatAt && Date.now() - Date.parse(d.lastHeartbeatAt) < 24 * 3600_000 ? 'active' : 'quiet';
+  const state = (d: Installation) => d.revoked ? 'removed' : d.lastSeenAt && Date.now() - Date.parse(d.lastSeenAt) < 24 * 3600_000 ? 'active' : 'quiet';
   const outdated = (d: Installation) => !d.revoked && isOutdated(d.clientVersion, data.latestPluginVersion);
   const count = (k: string) => data.installations.filter((d) => (k === 'outdated' ? outdated(d) : state(d) === k)).length;
   const shown = data.installations.filter((d) => (filter === 'all' || (filter === 'outdated' ? outdated(d) : state(d) === filter))
@@ -393,7 +393,7 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
-            <thead className="border-b border-rule"><tr><Th>Device</Th><Th>Person</Th><Th>Claude account</Th><Th>Status</Th><Th>Plugin</Th><Th>Joined</Th><Th>Last session</Th><Th /></tr></thead>
+            <thead className="border-b border-rule"><tr><Th>Device</Th><Th>Person</Th><Th>Claude account</Th><Th>Status</Th><Th>Plugin</Th><Th>Joined</Th><Th>Last seen</Th><Th /></tr></thead>
             <tbody className="divide-y divide-rule">
               {shown.map((d) => {
                 const st = state(d);
@@ -431,13 +431,13 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
                       ) : d.personId ? <button className="hover:underline" onClick={() => go(`/people/${d.personId}`)}>{person(d)}</button> : <span className="text-muted">Before invites</span>}
                     </td>
                     <td className="px-3">{d.accountLabel ?? <span className="text-muted">Not reported yet</span>}</td>
-                    <td className="px-3"><Pill tone={st === 'active' ? 'good' : 'neutral'}>{st === 'active' ? 'Active' : st === 'removed' ? 'Removed' : d.lastHeartbeatAt ? 'Quiet' : 'Waiting'}</Pill></td>
+                    <td className="px-3"><Pill tone={st === 'active' ? 'good' : 'neutral'}>{st === 'active' ? 'Active' : st === 'removed' ? 'Removed' : d.lastSeenAt ? 'Quiet' : 'Waiting'}</Pill></td>
                     <td className="px-3">
                       <span className="tabular-nums">{d.clientVersion?.replace(/^plugin-/, '') ?? 'Legacy / unknown'}</span>
                       {outdated(d) && <span className="ml-2"><Pill tone="warn">Needs update</Pill></span>}
                     </td>
                     <td className="px-3 text-muted">{ago(d.joinedAt)}{d.joinedIp ? `, ${d.joinedIp}` : ''}</td>
-                    <td className="px-3 text-muted">{d.lastHeartbeatAt ? ago(d.lastHeartbeatAt) : 'Never'}</td>
+                    <td className="px-3 text-muted">{d.lastSeenAt ? ago(d.lastSeenAt) : 'Never'}</td>
                     <td className="px-3 text-right">
                       {confirm === d.id ? (
                         <span className="flex items-center justify-end gap-2 whitespace-nowrap">

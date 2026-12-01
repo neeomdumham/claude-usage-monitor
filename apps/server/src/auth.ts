@@ -174,6 +174,13 @@ export async function accountScope(
   return s;
 }
 
-/** SQL predicate: `col` (an account_id column) is inside the scope. */
-export const inAccounts = (sql: Sql, col: string, s: AccountScope) =>
-  sql`(${s.all} or ${sql.unsafe(col)} = any(${s.ids}::bigint[]) or (${s.unattributed} and ${sql.unsafe(col)} is null))`;
+/**
+ * SQL predicate: `col` (an account_id column) is inside the scope. Unattributed (null) rows count only while no
+ * account has been detected. After that they come from devices whose account is unknown (signed in with an
+ * environment token or an API key), which may be several seats, and one bucket of them would pose as one account:
+ * a meter jumping between seats, ranges from another seat's window, false ghost burn. Assigning those devices on the
+ * Accounts page brings their readings back.
+ */
+export const inAccounts = (sql: Sql, col: string, s: AccountScope) => sql`(case when ${sql.unsafe(col)} is null
+  then ${s.unattributed} and not exists (select 1 from accounts where account_key is not null)
+  else ${s.all} or ${sql.unsafe(col)} = any(${s.ids}::bigint[]) end)`;
