@@ -86,6 +86,7 @@ export type Commit = {
 };
 export type Overview = {
   viewer: Viewer;
+  canDeleteSessions: boolean;
   teams: Team[];
   policy: { revision: number; data: PolicyData };
   meters: Meter[]; accounts: AccountCard[]; window: string; ranking: Row[] | null; installations: Installation[]; people: Person[];
@@ -108,6 +109,7 @@ export type AuditEvent = {
 
 export type SessionItem = {
   sessionId: string | null;
+  eventId: number | null;
   installationId: number; deviceName: string;
   personId: number | null; personName: string;
   teamId: number | null; teamName: string | null;
@@ -120,6 +122,7 @@ export type SessionItem = {
   prompts: number; toolCalls: number; guardBlocked: number; guardWarned: number;
   commits: number; linesAdded: number; linesRemoved: number;
 };
+export const sessionRowKey = (s: SessionItem) => JSON.stringify([s.installationId, s.sessionId, s.eventId]);
 export type SessionsResponse = {
   range: { key: string; start: string; end: string; label: string };
   summary: {
@@ -165,6 +168,7 @@ export function describeAudit(e: AuditEvent): string {
     case 'account.merged': return `Claude account ${d.from} merged into ${d.into} (${d.readings} readings, ${d.requests} requests)`;
     case 'account.attributed': return `Older readings filed under their accounts (${d.readings} readings, ${d.requests} requests)`;
     case 'person.git_emails': return `${who}: commit emails updated (${d.emails})`;
+    case 'sessions.deleted': return `${e.userName ?? 'Admin'} deleted ${d.records} session records for ${who} (${d.requests} requests)`;
     case 'person.git_email_matched': return `${who}: commit email ${d.email} matched from their device`;
     case 'person.git_email_unmatched': return `${who}: commit email ${d.email} unmatched, another person's device reported it too`;
     case 'invite.created': return d.reconnectDevice ? `Reconnect link created for ${d.reconnectDevice} (${who})` : `Invite link created for ${who}`;

@@ -111,6 +111,13 @@ create table if not exists session_bindings (
   created_at timestamptz not null default now()
 );
 
+-- Hashed delivery keys for telemetry an administrator deleted, so buffered exports cannot bring it back.
+create table if not exists deleted_telemetry (
+  installation_id bigint not null references installations(id) on delete cascade,
+  fingerprint text not null,
+  primary key (installation_id, fingerprint)
+);
+
 -- One row per distinct account state; repeat observations only extend last_observed_at.
 create table if not exists quota_snapshots (
   id bigserial primary key,

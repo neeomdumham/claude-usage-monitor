@@ -38,6 +38,12 @@ Discord, or webhook channel for operational alerts such as disabled hooks or out
 - Allowance readings, your device's record (hostname, OS, join IP) and the token fingerprint: no time limit.
   Removing a device stops it reporting but keeps its record; deleting it is done by the admin in the database.
 
+When the server operator enables `SADMIN_ALLOWED_DANGEROUS_ACTION`, superadmins can permanently delete session
+telemetry from a person's profile. The monitor keeps a hashed identifier to prevent old or continuing exports
+from restoring those records, plus an audit entry with the
+administrator, person, and record counts. Account-wide readings, independently synced Git records, and the
+existing administrative alert and audit history follow their own retention rules.
+
 ## Usage metadata
 
 | What | Example | Why |

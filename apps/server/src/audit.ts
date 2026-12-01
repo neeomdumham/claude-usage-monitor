@@ -10,8 +10,9 @@ export type AuditEntry = {
   details?: Record<string, unknown>;
 };
 
-export async function audit(sql: Sql, e: AuditEntry) {
-  await sql`insert into audit_log (actor, action, user_id, person_id, installation_id, details)
-    values (${e.actor}, ${e.action}, ${e.userId ?? null}, ${e.personId ?? null}, ${e.installationId ?? null}, ${sql.json((e.details ?? {}) as any)})`
-    .catch((err) => console.error('audit write failed', err.message)); // never fail the request over the log
+export async function audit(sql: Sql, e: AuditEntry, { required = false } = {}) {
+  const write = sql`insert into audit_log (actor, action, user_id, person_id, installation_id, details)
+    values (${e.actor}, ${e.action}, ${e.userId ?? null}, ${e.personId ?? null}, ${e.installationId ?? null}, ${sql.json((e.details ?? {}) as any)})`;
+  if (required) await write;
+  else await write.catch((err) => console.error('audit write failed', err.message));
 }

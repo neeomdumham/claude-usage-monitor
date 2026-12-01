@@ -6,7 +6,7 @@ import {
 import type { Go } from './Home.tsx';
 import {
   ago, call, compact, daysBetween, formatDateTime, formatDuration, formatPermissionMode, formatQuerySource,
-  pct, personColors, usd,
+  pct, personColors, sessionRowKey, usd,
   type Analytics as A, type CalendarResponse, type Commit, type Person, type SessionsResponse,
 } from './lib.ts';
 import { Card, Chips, EffortBadge, Kpi, Modal, PageHead, Pill, Th } from './ui.tsx';
@@ -295,7 +295,7 @@ export function Activity({ a, teamId = '', people = [], go }: {
                     </thead>
                     <tbody className="divide-y divide-rule">
                       {periodSessions.sessions.map((s) => (
-                        <tr key={`${s.installationId}:${s.sessionId ?? s.startedAt}`} className="hover:bg-band/40">
+                        <tr key={sessionRowKey(s)} className="hover:bg-band/40">
                           <td className="whitespace-nowrap px-3 py-2.5">
                             {s.personId && go ? (
                               <button type="button" onClick={() => go(`/people/${s.personId}`)} className="inline-flex items-center gap-2 font-medium hover:underline">

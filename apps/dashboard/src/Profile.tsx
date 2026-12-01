@@ -1,40 +1,89 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { HourHeatmap } from './charts.tsx';
 import {
-  call, compact, formatDateTime, formatDuration, formatPermissionMode, formatQuerySource, pct, usd,
+  call, compact, formatDateTime, formatDuration, formatPermissionMode, formatQuerySource, pct, sessionRowKey, usd,
   type Profile as P, type SessionsResponse,
 } from './lib.ts';
-import { Chips, EffortBadge, Kpi, Pill, Th } from './ui.tsx';
+import { Chips, EffortBadge, Kpi, Modal, Pill, Th } from './ui.tsx';
 
 const CLASS_LABEL = { work: 'Work repositories', outside: 'Outside work repositories', none: 'No repository' };
 type ProfileTab = 'sessions' | 'repos' | 'how';
 type SessionFilter = 'all' | 'xhigh' | 'outside';
 
-export function Profile({ personId, range = 'window', hideHeader = false }: {
+export function Profile({ personId, range = 'window', hideHeader = false, canDeleteSessions = false, onSessionsDeleted }: {
   personId: number; range?: string; hideHeader?: boolean;
+  canDeleteSessions?: boolean; onSessionsDeleted?: () => void;
 }) {
   const [p, setP] = useState<P | null>(null);
   const [sessions, setSessions] = useState<SessionsResponse | null>(null);
   const [tab, setTab] = useState<ProfileTab>('sessions');
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>('all');
+  const [selected, setSelected] = useState(new Set<string>());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteStatus, setDeleteStatus] = useState('');
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
+    let active = true;
     setP(null);
+    setSessions(null);
+    setSelected(new Set());
+    setConfirmDelete(false);
     Promise.all([
       call<P>(`/api/dashboard/people/${personId}/profile?range=${encodeURIComponent(range)}`),
       call<SessionsResponse>(`/api/dashboard/sessions?range=${encodeURIComponent(range)}&personId=${personId}&limit=50`),
     ]).then(([pr, sr]) => {
+      if (!active) return;
       if (pr.status === 200) setP(pr.data);
       if (sr.status === 200) setSessions(sr.data);
     });
-  }, [personId, range]);
+    return () => { active = false; };
+  }, [personId, range, revision]);
 
-  const filteredSessions = useMemo(() => {
-    const list = sessions?.sessions ?? [];
-    if (sessionFilter === 'xhigh') return list.filter((s) => s.maxEffort === 'xhigh' || s.efforts.some((e) => e.effort === 'xhigh'));
-    if (sessionFilter === 'outside') return list.filter((s) => s.repoClass === 'outside' || s.repoClass === 'none');
-    return list;
-  }, [sessions, sessionFilter]);
+  const list = sessions?.sessions ?? [];
+  const outsideSessions = list.filter((s) => s.repoClass === 'outside' || s.repoClass === 'none');
+  const filteredSessions = sessionFilter === 'outside' ? outsideSessions : sessionFilter === 'xhigh'
+    ? list.filter((s) => s.maxEffort === 'xhigh' || s.efforts.some((e) => e.effort === 'xhigh'))
+    : list;
+  const picked = filteredSessions.filter((s) => selected.has(sessionRowKey(s)));
+  const toggle = (key: string) => setSelected((current) => {
+    const next = new Set(current);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    return next;
+  });
+  const deleteSelected = async () => {
+    setDeleting(true);
+    setDeleteError('');
+    setDeleteStatus('');
+    try {
+      const response = await call<{ deleted?: number; error?: string }>(`/api/dashboard/people/${personId}/sessions`, 'DELETE', {
+        sessions: picked.map(({ installationId, sessionId, eventId }) =>
+          sessionId === null ? { installationId, eventId } : { installationId, sessionId }),
+      });
+      if (response.status === 404) {
+        setDeleteStatus('The selected records changed. Review the refreshed list before deleting.');
+        setRevision((n) => n + 1);
+        return;
+      }
+      if (response.status !== 200) {
+        setDeleteError(response.data?.error ?? 'Could not delete the selected records.');
+        return;
+      }
+      const deleted = response.data.deleted ?? 0;
+      setDeleteStatus(`Deleted ${deleted} ${deleted === 1 ? 'record' : 'records'}.`);
+      setConfirmDelete(false);
+      setRevision((n) => n + 1);
+      onSessionsDeleted?.();
+    } catch {
+      setDeleteStatus('Could not confirm deletion. Check the refreshed session list before retrying.');
+      setRevision((n) => n + 1);
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   if (!p) return <p className="py-6 text-sm text-muted">Loading profile…</p>;
 
@@ -91,18 +140,26 @@ export function Profile({ personId, range = 'window', hideHeader = false }: {
             <Chips
               label="Filter sessions"
               value={sessionFilter}
-              onChange={setSessionFilter}
+              onChange={(filter) => { setSessionFilter(filter); setSelected(new Set()); }}
               options={[
                 ['all', 'All', sessions?.sessions.length ?? 0],
                 ['xhigh', 'xhigh effort', sessions?.summary.xhighSessions ?? 0],
-                ['outside', 'Outside / no repo', sessions?.summary.outsideSessions ?? 0],
+                ['outside', 'Outside / no repo', outsideSessions.length],
               ]}
             />
           </div>
+          {canDeleteSessions && picked.length > 0 && (
+            <button type="button" className="rounded-md border border-limit px-3 py-1.5 text-sm font-medium text-limit"
+              onClick={() => { setDeleteError(''); setConfirmDelete(true); }}>
+              Delete selected ({picked.length})
+            </button>
+          )}
+          {deleteStatus && <p role="status" className="text-sm text-muted">{deleteStatus}</p>}
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="border-b border-rule">
                 <tr>
+                  {canDeleteSessions && <Th><span className="sr-only">Select for deletion</span></Th>}
                   <Th>Started</Th>
                   <Th>Duration</Th>
                   <Th>Device</Th>
@@ -116,7 +173,14 @@ export function Profile({ personId, range = 'window', hideHeader = false }: {
               </thead>
               <tbody className="divide-y divide-rule">
                 {filteredSessions.map((s) => (
-                  <tr key={`${s.installationId}:${s.sessionId ?? s.startedAt}`} className="hover:bg-band/40">
+                  <tr key={sessionRowKey(s)} className="hover:bg-band/40">
+                    {canDeleteSessions && (
+                      <td className="px-3">
+                        <input type="checkbox" checked={selected.has(sessionRowKey(s))} onChange={() => toggle(sessionRowKey(s))}
+                          aria-label={`Select ${s.repo ?? 'no repository'} on ${s.deviceName} at ${formatDateTime(s.startedAt, p.timezone)}`}
+                          className="h-4 w-4 accent-[var(--fill)]" />
+                      </td>
+                    )}
                     <td className="whitespace-nowrap px-3 py-2.5">{formatDateTime(s.startedAt, p.timezone)}</td>
                     <td className="whitespace-nowrap px-3 tabular-nums">
                       {formatDuration(s.activeCliSec > 0 ? s.activeCliSec : s.spanSec)}
@@ -145,6 +209,21 @@ export function Profile({ personId, range = 'window', hideHeader = false }: {
             </table>
             {!filteredSessions.length && <p className="py-6 text-center text-sm text-muted">No sessions match in this range.</p>}
           </div>
+          <Modal open={canDeleteSessions && confirmDelete} onClose={() => { if (!deleting) setConfirmDelete(false); }}
+            title={`Delete ${picked.length} selected ${picked.length === 1 ? 'record' : 'records'}?`}
+            sub={`This permanently deletes the selected usage records for ${p.person.name}, including linked activity and captured content across all dates.`}>
+            <div className="space-y-4">
+              {deleteError && <p role="alert" className="text-sm text-limit">{deleteError}</p>}
+              <div className="flex justify-end gap-2">
+                <button type="button" autoFocus disabled={deleting} onClick={() => setConfirmDelete(false)}
+                  className="rounded-md border border-rule px-3 py-1.5 text-sm">Cancel</button>
+                <button type="button" disabled={deleting || picked.length === 0} onClick={deleteSelected}
+                  className="rounded-md bg-limit px-3 py-1.5 text-sm font-medium text-paper disabled:opacity-50">
+                  {deleting ? 'Deleting…' : 'Delete records'}
+                </button>
+              </div>
+            </div>
+          </Modal>
         </div>
       )}
 

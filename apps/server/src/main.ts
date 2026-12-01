@@ -30,6 +30,7 @@ const app = createApp({
   sessionSecret: env('SESSION_SECRET'),
   secureCookies: process.env.SECURE_COOKIES !== 'false',
   git,
+  allowDangerousActions: process.env.SADMIN_ALLOWED_DANGEROUS_ACTION === 'true',
   excludedDeviceHostnames,
   publicUrl: process.env.PUBLIC_URL?.trim().replace(/\/+$/, '') || undefined,
 });

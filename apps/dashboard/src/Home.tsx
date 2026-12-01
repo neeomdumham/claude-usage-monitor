@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BurnChart, ShareBars, StackedBars, type Series } from './charts.tsx';
 import { Meter } from './Meter.tsx';
 import {
-  accountColor, ago, call, compact, daysBetween, describeAudit, formatDateTime, formatDuration, isOutdated, isUnlabeled, pct, personColors, until, usd,
+  accountColor, ago, call, compact, daysBetween, describeAudit, formatDateTime, formatDuration, isOutdated, isUnlabeled, pct, personColors, sessionRowKey, until, usd,
   type AccountCard, type Analytics as A, type AuditEvent, type Flag, type Overview, type SessionsResponse,
 } from './lib.ts';
 import { Chips, EffortBadge, Kpi, Pill, Th } from './ui.tsx';
@@ -178,7 +178,7 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
             </thead>
             <tbody className="divide-y divide-rule">
               {visibleSessions.map((s) => (
-                <tr key={`${s.installationId}:${s.sessionId ?? s.startedAt}`} className="hover:bg-band/40">
+                <tr key={sessionRowKey(s)} className="hover:bg-band/40">
                   <td className="whitespace-nowrap px-3 py-2.5">
                     {s.personId ? (
                       <button type="button" onClick={() => go(`/people/${s.personId}`)} className="inline-flex items-center gap-2 font-medium hover:underline">

@@ -8,7 +8,7 @@ import { z } from 'zod';
 import {
   AgentBatch, DEFAULT_POLICY, DEVICE_PREFIX, EnrollRequest, ORG_KEY_PREFIX, GuardEvent, Heartbeat, INVITE_PREFIX, PolicyData, PromptLabel,
   type AgentPolicyResponse,
-  GitIdentity, QuotaSnapshot, SessionBinding, WINDOW_SECONDS, type ActivityEvent, type MetricPoint, type UsageEvent,
+  GitIdentity, QuotaSnapshot, SessionBinding, SessionDeletion, WINDOW_SECONDS, type ActivityEvent, type MetricPoint, type UsageEvent,
 } from '@usage-monitor/contracts';
 import {
   alertAccountDetected, alertOrgDeviceJoined, checkInactiveDevices, detectPluginDisabled, detectUnaccountedBurn, recordGuardEvent, sendWebhook,
@@ -22,7 +22,7 @@ import {
 import { gitConfigured, matchGitEmails, runGitSync, type GitSources } from './gitsync.ts';
 import { CONTENT_KINDS, NO_CAPTURE, parseMetrics, parseOtlp, parseTraces, type ContentItem } from './otlp.ts';
 import { classifyRepo, profile } from './profile.ts';
-import { activityCalendar, listSessions } from './sessions.ts';
+import { activityCalendar, deletePersonSessions, keepTelemetry, listSessions } from './sessions.ts';
 
 export type Sql = ReturnType<typeof postgres>;
 export type AppConfig = {
@@ -31,6 +31,7 @@ export type AppConfig = {
   /** Canonical https origin. Devices that joined on another address (an old domain) move to it. */
   publicUrl?: string;
   excludedDeviceHostnames?: string[];
+  allowDangerousActions?: boolean;
 };
 
 type DevicePrivacy = { workOnly: boolean; excluded: boolean; teamNamespaces: string[] };
@@ -138,7 +139,7 @@ async function retireReplaced(tx: Sql, instId: number) {
   }
 }
 
-export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch, publicUrl, excludedDeviceHostnames = [] }: AppConfig) {
+export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch, publicUrl, excludedDeviceHostnames = [], allowDangerousActions = false }: AppConfig) {
   const excludedHosts = new Set(excludedDeviceHostnames.map(normalizedHostname).filter(Boolean));
   const isExcluded = (hostname?: string | null) => excludedHosts.has(normalizedHostname(hostname));
   const app = new Hono<{ Variables: { installationId: number; viewer: Viewer; devicePrivacy: DevicePrivacy } }>();
@@ -302,17 +303,19 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const device = c.get('devicePrivacy');
     const { snapshots } = body.data;
     const policy = (await currentPolicy(sql)).data;
-    const events = body.data.events.filter(repositoryFilter(device, policy)).map((e) => ({ ...e, accountKey: null })); // account keys come from OTLP only
+    const candidates = body.data.events.filter(repositoryFilter(device, policy)).map((e) => ({ ...e, accountKey: null })); // account keys come from OTLP only
     // A status-line reading carries no account; it belongs to the account the device last reported (stamped now,
     // never re-resolved later). ponytail: right after a device switches accounts, one reading can land on the old
     // account until its next OTLP export (~5s); previous-reading lookups go by resets_at, so no false ghost burn.
     const [dev] = await sql`select account_id from installations where id = ${inst}`;
     const accountId = dev.account_id === null ? null : Number(dev.account_id);
     const prevFiveHour = await previousFiveHourSnapshots(sql, snapshots, accountId);
-    let inserted = 0;
-    await sql.begin(async (tx) => {
-      inserted = await ingestEvents(tx as unknown as Sql, inst, events);
-      for (const s of snapshots) await upsertSnapshot(tx as unknown as Sql, s, inst, accountId);
+    const { events, inserted } = await sql.begin(async (db) => {
+      const tx = db as unknown as Sql;
+      const events = candidates.filter(await keepTelemetry(tx, inst, candidates));
+      const inserted = await ingestEvents(tx, inst, events);
+      for (const s of snapshots) await upsertSnapshot(tx, s, inst, accountId);
+      return { events, inserted };
     });
     if (events.length) await detectPluginDisabled(sql, f, policy, inst, events);
     for (const s of snapshots) {
@@ -329,12 +332,15 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     if (!body.success) return c.json({ error: 'invalid session binding' }, 400);
     if (!await mayCollectRepo(c.get('devicePrivacy'), body.data.repo)) return c.json({ ok: true });
     const inst = c.get('installationId');
-    const credId = body.data.credentialFp ? await upsertCredential(sql, inst, body.data.credentialFp) : null;
-    await sql`
-      insert into session_bindings (session_id, installation_id, credential_id)
-      values (${body.data.sessionId}, ${inst}, ${credId})
-      on conflict (session_id) do update set credential_id = excluded.credential_id
-      where session_bindings.installation_id = excluded.installation_id`;
+    const binding = body.data;
+    await storeSessionRecords(sql, inst, [binding], async (tx) => {
+      const credId = binding.credentialFp ? await upsertCredential(tx, inst, binding.credentialFp) : null;
+      await tx`
+        insert into session_bindings (session_id, installation_id, credential_id)
+        values (${binding.sessionId}, ${inst}, ${credId})
+        on conflict (session_id) do update set credential_id = excluded.credential_id
+        where session_bindings.installation_id = excluded.installation_id`;
+    });
     return c.json({ ok: true });
   });
 
@@ -419,11 +425,11 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
       hook: ev.hook, action: ev.action, reason: ev.reason,
       ...(ev.toolName ? { tool_name: ev.toolName } : {}),
     };
-    await ingestActivity(sql, inst, [{
+    const stored = await storeSessionRecords<ActivityEvent>(sql, inst, [{
       sourceEventId: `guard:${randomBytes(12).toString('hex')}`, sessionId: ev.sessionId,
       eventName: 'guard_event', eventTime: at.toISOString(), repo: ev.repo, attrs,
-    }]);
-    await recordGuardEvent(sql, f, policy, inst, ev);
+    }], ingestActivity);
+    if (stored) await recordGuardEvent(sql, f, policy, inst, ev);
     return c.json({ ok: true });
   });
 
@@ -433,10 +439,11 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     if (!body.success) return c.json({ error: 'invalid label' }, 400);
     if (!await mayCollectRepo(c.get('devicePrivacy'), body.data.repo)) return c.json({ ok: true });
     const at = new Date();
-    await ingestActivity(sql, c.get('installationId'), [{
+    const stored = await storeSessionRecords<ActivityEvent>(sql, c.get('installationId'), [{
       sourceEventId: `label:${randomBytes(12).toString('hex')}`, sessionId: body.data.sessionId,
       eventName: 'prompt_label', eventTime: at.toISOString(), repo: null, attrs: { category: body.data.category },
-    }]);
+    }], ingestActivity);
+    if (!stored) return c.json({ ok: true });
     const [i] = await sql`select person_id from installations where id = ${c.get('installationId')}`;
     await audit(sql, { actor: 'device', action: 'prompt.labelled', personId: i?.person_id === null ? null : Number(i?.person_id), installationId: c.get('installationId'), details: { category: body.data.category } });
     return c.json({ ok: true });
@@ -452,17 +459,20 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const device = c.get('devicePrivacy');
     const collect = repositoryFilter(device, policy);
     const batch = parseOtlp(body, device.workOnly ? { ...policy, capturePrompts: false } : policy);
-    const events = batch.events.filter(collect);
+    const usage = batch.events.filter(collect);
     const activity = batch.activity.filter(collect);
     const content = batch.content.filter(collect);
-    if (events.length || activity.length || content.length) {
+    if (usage.length || activity.length || content.length) {
       const inst = c.get('installationId');
-      const created = await sql.begin(async (tx) => {
-        const accounts = await resolveAccounts(tx as unknown as Sql, inst, events);
-        await ingestEvents(tx as unknown as Sql, inst, events, accounts.ids);
-        await ingestActivity(tx as unknown as Sql, inst, activity);
-        await ingestContent(tx as unknown as Sql, inst, content);
-        return accounts.created;
+      const { created, events } = await sql.begin(async (db) => {
+        const tx = db as unknown as Sql;
+        const keep = await keepTelemetry(tx, inst, [...usage, ...activity, ...content]);
+        const events = usage.filter(keep);
+        const accounts = await resolveAccounts(tx, inst, events);
+        await ingestEvents(tx, inst, events, accounts.ids);
+        await ingestActivity(tx, inst, activity.filter(keep));
+        await ingestContent(tx, inst, content.filter(keep));
+        return { created: accounts.created, events };
       });
       for (const id of created) await alertAccountDetected(sql, f, policy, id, inst); // after commit: may send a webhook
       if (events.length) await detectPluginDisabled(sql, f, policy, inst, events);
@@ -477,7 +487,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     if (!body) return c.json({ error: 'invalid json' }, 400);
     const policy = (await currentPolicy(sql)).data;
     const content = parseTraces(body, policy).filter(repositoryFilter(c.get('devicePrivacy'), policy));
-    await ingestContent(sql, c.get('installationId'), content);
+    await storeSessionRecords(sql, c.get('installationId'), content, ingestContent);
     return c.json({});
   });
 
@@ -488,7 +498,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const device = c.get('devicePrivacy');
     const batch = parseMetrics(body); // allowlist; cumulative series are skipped
     const points = device.workOnly ? batch.points.filter(repositoryFilter(device, (await currentPolicy(sql)).data)) : batch.points;
-    if (points.length) await ingestMetrics(sql, c.get('installationId'), points);
+    await storeSessionRecords(sql, c.get('installationId'), points, ingestMetrics);
     return c.json({});
   });
 
@@ -604,7 +614,11 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
       memberCount: t.member_count as number, leadNames: t.lead_names as string[],
     }));
 
-    return c.json({ viewer, teams, policy, meters, accounts, window, ranking, installations, people, latestPluginVersion: await expectedPluginVersion(sql) });
+    return c.json({
+      viewer, teams, policy, meters, accounts, window, ranking, installations, people,
+      latestPluginVersion: await expectedPluginVersion(sql),
+      canDeleteSessions: allowDangerousActions && viewer.role === 'superadmin',
+    });
   });
 
   // ---------- teams & dashboard admins ----------
@@ -1307,6 +1321,15 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     return p ? c.json(p) : c.json({ error: 'not found' }, 404);
   });
 
+  app.delete('/api/dashboard/people/:id/sessions', requireSuperadmin, async (c) => {
+    if (!allowDangerousActions) return c.json({ error: 'session deletion is disabled by the server configuration' }, 403);
+    const personId = z.coerce.number().int().positive().safeParse(c.req.param('id'));
+    const body = SessionDeletion.safeParse(await json(c));
+    if (!personId.success || !body.success) return c.json({ error: 'invalid session selection' }, 400);
+    const deleted = await deletePersonSessions(sql, personId.data, c.get('viewer').id, body.data.sessions);
+    return deleted === null ? c.json({ error: 'one or more selected records are no longer on this profile' }, 404) : c.json({ deleted });
+  });
+
   app.patch('/api/dashboard/installations/:id', async (c) => {
     const viewer = c.get('viewer');
     const body = z.strictObject({
@@ -1482,6 +1505,18 @@ async function upsertCredential(sql: Sql, inst: number, fp: string): Promise<num
     insert into credential_bindings (installation_id, credential_id) values (${inst}, ${cred.id})
     on conflict (installation_id, credential_id) do update set last_seen_at = now()`;
   return Number(cred.id);
+}
+
+async function storeSessionRecords<T extends { sessionId?: string | null; sourceEventId?: string }>(
+  sql: Sql, inst: number, records: T[], write: (tx: Sql, inst: number, records: T[]) => Promise<void>,
+) {
+  if (!records.length) return 0;
+  return sql.begin(async (db) => {
+    const tx = db as unknown as Sql;
+    const retained = records.filter(await keepTelemetry(tx, inst, records));
+    if (retained.length) await write(tx, inst, retained);
+    return retained.length;
+  });
 }
 
 /**

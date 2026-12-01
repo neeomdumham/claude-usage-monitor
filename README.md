@@ -112,6 +112,9 @@ The range picker (Current 5h, This week, 7 days, or 30 days) scopes every page:
 - **Overview:** clickable Weekly and Current 5-hour allowance meters synced to the KPIs, persistent admin alert banner, who's spending it, weekly burn pace, and Recent & High-Effort Sessions (with `xhigh`/`high`/`medium` effort and session duration).
 - **Teams & Admins:** create teams, assign superadmins and team leads, and filter the workspace by team. Superadmins see all teams and manage Settings; Team Leads see the 5h/weekly meters of the Claude accounts their teams own or use (other teams' people only as one total) and strictly their own team's people, sessions, repos, Git commits, flags, and invites. **Claude accounts** lists each account, its owner team and devices; a team's detail page adds existing people to it, and leads add people nobody has put in a team yet.
 - **People** and **Devices:** invite modal, unified sortable table with preset views (Overview / Risk / Output), portaled row actions, and 3-tab range-aware person profiles (Overview, Sessions & effort, Work & Git).
+  Set `SADMIN_ALLOWED_DANGEROUS_ACTION=true` in the server's `.env` and recreate the app with `docker compose up -d app`
+  to let superadmins permanently delete records from a person's **Sessions** tab. Deletion defaults to off. It covers
+  the full session across date ranges, including linked activity, metrics, and captured content.
 - **Repositories:** cost, sessions and commits per repository, and who works where.
 - **Activity:** clickable 365-day / year-selectable GitHub-style contribution calendar with Selected Period Inspector (sessions & commits for any clicked day or week), plus Weekly rhythm, Tools & errors, and Modes & labels tabs.
 - **Git:** enrolled teammates' commits, PRs and lines from Claude Code plus GitLab/GitHub, with a **Map teammate emails** modal for unmapped org authors.

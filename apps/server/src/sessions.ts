@@ -1,11 +1,77 @@
 // Session-level ledger (with effort/xhigh, duration, repo, hook status) and 365-day / year-selectable activity calendar.
-import type { PolicyData } from '@usage-monitor/contracts';
+import { createHash } from 'node:crypto';
+import type { PolicyData, SessionDeletion } from '@usage-monitor/contracts';
 import type { Sql } from './app.ts';
 import { resolveRange } from './analytics.ts';
+import { audit } from './audit.ts';
 import type { AccountScope } from './auth.ts';
 import { classifyRepo } from './profile.ts';
 
 const EFFORT_RANK: Record<string, number> = { xhigh: 4, high: 3, medium: 2, low: 1 };
+
+type TelemetryIdentity = { sessionId?: string | null; sourceEventId?: string };
+
+function telemetryFingerprint({ sessionId, sourceEventId }: TelemetryIdentity) {
+  const key = sessionId ? `session:${sessionId}` : sourceEventId ? `request:${sourceEventId}` : null;
+  return key === null ? null : createHash('sha256').update(key).digest('hex');
+}
+
+/** Serialize deletion with writes from the same device without taking account-row locks out of order. */
+export async function keepTelemetry(tx: Sql, installationId: number, records: TelemetryIdentity[]) {
+  const keys = new Map(records.map((record) => [record, telemetryFingerprint(record)]));
+  const fingerprints = [...new Set([...keys.values()].filter((key) => key !== null))];
+  if (!fingerprints.length) return () => true;
+  await tx`select pg_advisory_xact_lock(${installationId}::bigint)`;
+  const deleted = new Set((await tx`
+    select fingerprint from deleted_telemetry where installation_id = ${installationId}
+      and fingerprint = any(${fingerprints}::text[])`).map((row) => row.fingerprint));
+  return (record: TelemetryIdentity) => !deleted.has(keys.get(record));
+}
+
+export async function deletePersonSessions(sql: Sql, personId: number, userId: number, selection: SessionDeletion['sessions']) {
+  const unique = [...new Map(selection.map((item) => [JSON.stringify(item), item])).values()];
+  const ids = [...new Set(unique.map((item) => item.installationId))].sort((a, b) => a - b);
+  return sql.begin(async (db) => {
+    const tx = db as unknown as Sql;
+    for (const id of ids) await tx`select pg_advisory_xact_lock(${id}::bigint)`;
+    const locked = await tx`
+      select id from installations where person_id = ${personId} and id = any(${ids}::bigint[])
+      order by id for no key update`;
+    if (locked.length !== ids.length) return null;
+
+    const targets = tx`select * from jsonb_to_recordset(${tx.json(unique)}::jsonb)
+      as item("installationId" bigint, "sessionId" text, "eventId" bigint)`;
+    const matches = await tx`
+      select item."installationId" as installation_id, item."sessionId" as session_id, matched.source_event_id
+      from (${targets}) item
+      join lateral (
+        select e.source_event_id from usage_events e
+        where e.installation_id = item."installationId"
+          and (e.session_id = item."sessionId" or (e.session_id is null and e.id = item."eventId"))
+        limit 1
+      ) matched on true`;
+    if (matches.length !== unique.length) return null;
+
+    const deleted = matches.map((row) => ({
+      installation_id: Number(row.installation_id),
+      fingerprint: telemetryFingerprint({ sessionId: row.session_id, sourceEventId: row.source_event_id }),
+    }));
+    await tx`insert into deleted_telemetry ${tx(deleted)} on conflict do nothing`;
+    const usage = await tx`
+      delete from usage_events e using (${targets}) item
+      where e.installation_id = item."installationId"
+        and (e.session_id = item."sessionId" or (e.session_id is null and e.id = item."eventId"))`;
+    for (const table of ['activity_events', 'metric_points', 'content_events', 'session_bindings']) {
+      await tx`delete from ${tx(table)} e using (${targets}) item
+        where e.installation_id = item."installationId" and e.session_id = item."sessionId"`;
+    }
+    await audit(tx, {
+      actor: 'owner', action: 'sessions.deleted', userId, personId,
+      details: { records: unique.length, requests: usage.count },
+    }, { required: true });
+    return unique.length;
+  });
+}
 
 export type SessionFilter = {
   rangeKey: string;
@@ -66,7 +132,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
 
   const baseRows = await sql`
     select e.installation_id,
-      coalesce(e.session_id, 'ev:' || min(e.id)::text) as skey,
+      case when e.session_id is null then e.id end as event_id,
       e.session_id,
       i.name as device_name,
       i.person_id,
@@ -96,7 +162,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
       and (${all} or p.team_id = any(${tids}::bigint[]))
       and (${personId}::bigint is null or i.person_id = ${personId})
       and (${repoFilter}::text is null or e.repo = ${repoFilter})
-    group by e.installation_id, e.session_id, i.name, i.person_id, p.name, p.team_id, t.name, t.work_namespaces
+    group by e.installation_id, e.session_id, event_id, i.name, i.person_id, p.name, p.team_id, t.name, t.work_namespaces
     having (${effortFilter}::text is null or bool_or(e.effort = ${effortFilter}))
     order by ${orderSql}
     limit ${limit}`;
@@ -168,6 +234,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
       const repo = (row.repo as string | null) ?? null;
       return {
         sessionId: (row.session_id as string | null) ?? null,
+        eventId: row.event_id === null ? null : Number(row.event_id),
         installationId: Number(row.installation_id),
         deviceName: row.device_name as string,
         personId: row.person_id === null ? null : Number(row.person_id),

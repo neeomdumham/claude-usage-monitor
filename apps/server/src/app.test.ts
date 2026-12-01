@@ -26,18 +26,20 @@ const fakeFetch = (async (u: string, init?: RequestInit) => {
     ];
   return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
-const app = url ? createApp({
+const appConfig = {
   sql, ownerPassword: 'pw', sessionSecret: 'secret', secureCookies: false,
   git: { gitlab: { url: 'https://gitlab.com', token: 't', group: 'office' } }, fetch: fakeFetch,
-}) : (null as never);
+};
+const app = url ? createApp(appConfig) : (null as never);
+const appWithDeletion = url ? createApp({ ...appConfig, allowDangerousActions: true }) : (null as never);
 
 const FP_A = 'a'.repeat(64);
 const FP_B = 'b'.repeat(64);
 const nowSec = () => Math.floor(Date.now() / 1000);
 
 let cookie = '';
-const owner = (path: string, init: RequestInit = {}) =>
-  app.request(path, { ...init, headers: { 'content-type': 'application/json', cookie, ...(init.headers ?? {}) } });
+const owner = (path: string, init: RequestInit = {}, target = app) =>
+  target.request(path, { ...init, headers: { 'content-type': 'application/json', cookie, ...(init.headers ?? {}) } });
 const agent = (token: string, path: string, body?: unknown) =>
   app.request(path, {
     method: body ? 'POST' : 'GET',
@@ -441,6 +443,77 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
   const otlpPost = (t: string, path: string, body: unknown) => app.request(path, { method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify(body) });
 
+  test('deleting selected session records erases their telemetry across dates and blocks delayed delivery', async () => {
+    const inv = await invite({ name: 'Rafi' });
+    const { installationId, token } = await (await redeem(inv.token)).json();
+    const other = await enroll('Nila');
+    const route = `/api/dashboard/people/${inv.personId}/sessions`;
+    const erase = (sessions: object[], target = appWithDeletion) =>
+      owner(route, { method: 'DELETE', body: JSON.stringify({ sessions }) }, target);
+    const batch = (events: UsageEvent[]) => ({ events, snapshots: [] });
+    const requestOnly = { ...ev('request-only', null), sessionId: null };
+    const keepRequest = { ...ev('keep-request', null), sessionId: null };
+    const current = ev('delete-current', null);
+    const history = ev('delete-history', null, 12 * 86400);
+    await agent(token, '/api/agent/events', batch([current, history, requestOnly, keepRequest]));
+    await agent(other, '/api/agent/events', batch([ev('other-person', null)])); // same session id, different device
+    const binding = { sessionId: 's1', credentialFp: FP_A };
+    const label = { sessionId: 's1', category: 'non-work' };
+    await agent(token, '/api/agent/sessions', binding);
+    await agent(token, '/api/agent/labels', label);
+    await setPolicy({ captureFileContent: true });
+    const stamp = String(BigInt(Date.now()) * 1_000_000n);
+    const trace = { resourceSpans: [{ scopeSpans: [{ spans: [{
+      name: 'claude_code.tool', spanId: 'delete-span', startTimeUnixNano: stamp,
+      attributes: kvs({ 'session.id': 's1', tool_name: 'Read' }),
+      events: [{ name: 'tool.output', attributes: kvs({ content: 'private text' }) }],
+    }] }] }] };
+    const metrics = { resourceMetrics: [{ scopeMetrics: [{ metrics: [{
+      name: 'claude_code.commit.count',
+      sum: { aggregationTemporality: 1, dataPoints: [{
+        attributes: kvs({ 'session.id': 's1' }), asInt: '1', startTimeUnixNano: stamp, timeUnixNano: stamp,
+      }] },
+    }] }] }] };
+    await otlpPost(token, '/v1/traces', trace);
+    await otlpPost(token, '/v1/metrics', metrics);
+
+    const list = await (await owner(`/api/dashboard/sessions?personId=${inv.personId}&range=7d`)).json();
+    assert.equal(list.sessions.length, 3);
+    assert.deepEqual(list.sessions.filter((s: any) => s.sessionId === null).map((s: any) => s.requests), [1, 1]);
+    const [{ id: eventId }] = await sql`select id::int from usage_events where source_event_id = 'request-only'`;
+    const session = { installationId, sessionId: 's1' };
+    assert.equal((await overview()).canDeleteSessions, false);
+    assert.equal((await (await owner('/api/dashboard/overview', {}, appWithDeletion)).json()).canDeleteSessions, true);
+    const refused = await erase([session], app);
+    assert.equal(refused.status, 403);
+    assert.match((await refused.json()).error, /disabled by the server configuration/);
+    assert.equal((await sql`select count(*)::int as n from deleted_telemetry`)[0].n, 0);
+    const [{ id: otherDevice }] = await sql`select installation_id::int as id from usage_events where source_event_id = 'other-person'`;
+    assert.equal((await erase([session, { installationId: otherDevice, sessionId: 's1' }])).status, 404);
+    assert.equal((await sql`select count(*)::int as n from usage_events`)[0].n, 5);
+    const [res] = await Promise.all([
+      erase([session, { installationId, eventId }]),
+      agent(token, '/api/agent/events', batch([{ ...current, sourceEventId: 'concurrent-request' }])),
+    ]);
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).deleted, 2);
+
+    await agent(token, '/api/agent/events', batch([current, requestOnly]));
+    await agent(token, '/api/agent/labels', label);
+    await agent(token, '/api/agent/sessions', binding);
+    await otlpPost(token, '/v1/logs', otlp('s1', 'late-request'));
+    await otlpPost(token, '/v1/traces', trace);
+    await otlpPost(token, '/v1/metrics', metrics);
+    assert.deepEqual((await sql`select source_event_id from usage_events order by source_event_id`).map((r) => r.source_event_id), ['keep-request', 'other-person']);
+    for (const table of ['activity_events', 'content_events', 'metric_points', 'session_bindings']) {
+      assert.equal((await sql`select count(*)::int as n from ${sql(table)}`)[0].n, 0, table);
+    }
+    const [entry] = await sql`select person_id::int, details from audit_log where action = 'sessions.deleted'`;
+    assert.equal(entry.person_id, inv.personId);
+    assert.equal(entry.details.records, 2);
+    assert.deepEqual(Object.keys(entry.details).sort(), ['records', 'requests']);
+  });
+
   test('active linked superadmin devices keep work activity and skip prompt text', async () => {
     const work = 'github.com/office/api';
     const teamRepo = 'gitlab.com/dept/web';
@@ -665,15 +738,15 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
   });
 
   test('multi-team RBAC: team leads see seat meters and only their own team; superadmin controls content toggle and admins', async () => {
-    const loginAs = async (email: string, password: string) => {
-      const r = await app.request('/api/auth/login', {
+    const loginAs = async (email: string, password: string, target = app) => {
+      const r = await target.request('/api/auth/login', {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
       assert.equal(r.status, 200, `login failed for ${email}`);
       const c = r.headers.get('set-cookie')!.split(';')[0];
       return (path: string, init: RequestInit = {}) =>
-        app.request(path, { ...init, headers: { 'content-type': 'application/json', cookie: c, ...(init.headers ?? {}) } });
+        target.request(path, { ...init, headers: { 'content-type': 'application/json', cookie: c, ...(init.headers ?? {}) } });
     };
 
     const backend = await (await owner('/api/dashboard/teams', { method: 'POST', body: JSON.stringify({ name: 'Backend', workNamespaces: ['github.com/tulip-tech/api'] }) })).json();
@@ -693,7 +766,7 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     });
     assert.equal(ctoRes.status, 201);
 
-    const shamim = await loginAs('shamim@company.com', 'lead-password-1');
+    const shamim = await loginAs('shamim@company.com', 'lead-password-1', appWithDeletion);
     const cto = await loginAs('cto@company.com', 'super-password-1');
 
     // /api/auth/me reflects viewer identity and assigned team.
@@ -721,6 +794,7 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
 
     // Shamim sees global meters, ONLY Backend team, ONLY Rafi across overview and analytics.
     const leadOverview = await (await shamim('/api/dashboard/overview')).json();
+    assert.equal(leadOverview.canDeleteSessions, false);
     assert.equal(leadOverview.meters[0].usedPercentage, 42);
     assert.deepEqual(leadOverview.teams.map((t: any) => t.name), ['Backend']);
     assert.deepEqual(leadOverview.people.map((p: any) => p.name), ['Rafi']);
@@ -739,6 +813,9 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal((await shamim('/api/dashboard/teams', { method: 'POST', body: JSON.stringify({ name: 'Rogue' }) })).status, 403);
     assert.equal((await shamim('/api/dashboard/git/sync', { method: 'POST' })).status, 403);
     assert.equal((await shamim('/api/dashboard/content')).status, 403, 'captured content blocked for leads by default');
+    assert.equal((await shamim(`/api/dashboard/people/${rafiInv.personId}/sessions`, {
+      method: 'DELETE', body: JSON.stringify({ sessions: [{ installationId: rafiDev.installationId, sessionId: 's1' }] }),
+    })).status, 403, 'a lead cannot delete session logs for their own team');
 
     // Superadmin enables leadsCanViewContent: Shamim now sees ONLY Rafi's captured content.
     assert.equal((await cto('/api/dashboard/policy', { method: 'PATCH', body: JSON.stringify({ leadsCanViewContent: true }) })).status, 200);

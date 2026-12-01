@@ -115,6 +115,14 @@ export const SessionBinding = z.strictObject({ sessionId: id, credentialFp: sha2
 /** SHA-256 of the lowercased email git commits with on the device. Never the email itself. */
 export const GitIdentity = z.strictObject({ emailHash: sha256Hex, repo: repo.nullish() });
 
+export const SessionDeletion = z.strictObject({
+  sessions: z.array(z.union([
+    z.strictObject({ installationId: z.int().positive(), sessionId: id }),
+    z.strictObject({ installationId: z.int().positive(), eventId: z.int().positive() }),
+  ])).min(1).max(50),
+});
+export type SessionDeletion = z.infer<typeof SessionDeletion>;
+
 export const Heartbeat = z.strictObject({
   clientVersion: z.string().max(40),
   appliedPolicyRevision: z.int().nullable(),

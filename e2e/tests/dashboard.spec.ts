@@ -348,3 +348,43 @@ test('milestone 5: clickable activity calendar drill-down, git email mapping mod
   await expect(page.getByText(/Refreshes this device’s token in place/)).toBeVisible();
   await page.getByRole('button', { name: 'Done' }).click();
 });
+
+test('a superadmin can select and permanently delete two profile records', async ({ page }) => {
+  await signIn(page);
+  const tag = Date.now();
+  const name = `Deletion test ${tag}`;
+  const invited = await page.request.post('/api/dashboard/invites', { data: { name } });
+  expect(invited.ok()).toBe(true);
+  const { personId, token: invite } = await invited.json();
+  const enrolled = await page.request.post('/api/enroll', { data: { invite, hostname: 'playwright' } });
+  expect(enrolled.ok()).toBe(true);
+  const { token } = await enrolled.json();
+
+  const logRecords = [1, 2].map((n) => ({
+    attributes: Object.entries({
+      'event.name': 'api_request', 'event.timestamp': new Date(tag - 60_000).toISOString(),
+      'session.id': `delete-${tag}-${n}`, request_id: `delete-request-${tag}-${n}`,
+      model: 'claude-test', 'vcs.repository.url.full': 'https://github.com/personal/scratch',
+    }).map(([key, stringValue]) => ({ key, value: { stringValue } })),
+  }));
+  const logged = await page.request.post('/v1/logs', {
+    headers: { authorization: `Bearer ${token}` },
+    data: { resourceLogs: [{ scopeLogs: [{ logRecords }] }] },
+  });
+  expect(logged.ok()).toBe(true);
+  await open(page, `people/${personId}`, name);
+  await page.getByRole('radio', { name: /Outside \/ no repo/ }).click();
+  const selections = page.getByRole('checkbox', { name: /^Select / });
+  await expect(selections.nth(1)).toBeVisible();
+  await selections.nth(0).check();
+  await selections.nth(1).check();
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Delete 2 selected records?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(selections.nth(0)).toBeChecked();
+  await page.getByRole('button', { name: 'Delete selected (2)' }).click();
+  await dialog.getByRole('button', { name: 'Delete records' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Deleted 2 records.' })).toBeVisible();
+  await expect(page.getByText('No sessions match in this range.')).toBeVisible();
+});

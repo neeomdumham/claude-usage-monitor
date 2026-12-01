@@ -451,7 +451,7 @@ function PersonPage({ id, data, a, range, go, reload }: { id: number; data: Over
         </Card>
       </div>
 
-      <Profile personId={id} range={range} hideHeader />
+      <Profile key={id} personId={id} range={range} hideHeader canDeleteSessions={data.canDeleteSessions} onSessionsDeleted={reload} />
     </div>
   );
 }
