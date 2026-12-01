@@ -4,6 +4,26 @@
 
 _Nothing yet._
 
+## 0.6.9 — 2026-12-01
+
+### Security
+
+- Changing a password now signs that user out everywhere. Sign-in cookies were only signed, so a session stayed valid
+  for its 12 hours after the password changed.
+- A rotated `OWNER_PASSWORD` takes effect fully on restart: the owner's stored password is replaced, so the old one
+  stops working by email too, and the owner's existing sessions end. The owner's password is `OWNER_PASSWORD`;
+  rotate it there.
+
+### Fixed
+
+- Windows: the status line and telemetry no longer open the "Select an app to open this .sh file" dialog, over and
+  over. Claude Code runs those two commands through cmd on Windows, and cmd hands a bare `.sh` path to Windows to
+  open, so the plugin now writes them as `"<Git's sh.exe>" "<script>"`. Telemetry from those devices never reached
+  the monitor before this. Plugin change; it applies at the next Claude Code restart after the update.
+- The day of grace before a new plugin counts as Needs update now applies on the first deploy too. The one-time seed
+  that marks the versions devices already run as long released matched nothing, so 0.6.8 flagged every device at
+  once.
+
 ## 0.6.8 — 2026-12-01
 
 ### Fixed

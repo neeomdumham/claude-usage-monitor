@@ -84,7 +84,12 @@ esac
 
 # --- 2. settings: helpers live in the stable data dir (the plugin root moves on updates) ---
 cp "$HERE/statusline.sh" "$HERE/otel-headers.sh" "$DATA/bin/" && chmod 700 "$DATA/bin/statusline.sh" "$DATA/bin/otel-headers.sh"
-settings_tool merge "$SETTINGS" "$DATA" "$SERVER/v1/logs" "$CAPTURE" "${AUTOUPDATE:-}" >/dev/null 2>&1 || say "could not update $SETTINGS (needs node, python3, or macOS)"
+# Windows: name Git's sh.exe in the commands, or cmd opens the "pick an app" dialog for a bare .sh path.
+SH_EXE=
+case "$(uname -s 2>/dev/null)" in
+  MINGW*|MSYS*|CYGWIN*) SH_EXE=$(cygpath -m "$(command -v sh)" 2>/dev/null) && case "$SH_EXE" in *.exe) ;; ?*) SH_EXE=$SH_EXE.exe ;; esac ;;
+esac
+settings_tool merge "$SETTINGS" "$DATA" "$SERVER/v1/logs" "$CAPTURE" "${AUTOUPDATE:-}" "$SH_EXE" >/dev/null 2>&1 || say "could not update $SETTINGS (needs node, python3, or macOS)"
 
 # --- 3. session -> credential binding. The token is read only from the settings file's env
 # (hooks never see it in their own environment) and only its SHA-256 leaves this machine.

@@ -58,15 +58,27 @@ export async function ensureBootstrapSuperadmin(sql: Sql, ownerPassword: string,
   return Number(created.id);
 }
 
-export async function loadViewer(sql: Sql, userId: number): Promise<Viewer | null> {
+/** On boot: OWNER_PASSWORD is the owner's password. A rotated one replaces the stored hash (so the old password stops
+ *  working by email) and signs out every session the owner had. */
+export async function syncOwnerPassword(sql: Sql, ownerPassword: string, ownerEmail = 'owner@local'): Promise<void> {
+  const uid = await ensureBootstrapSuperadmin(sql, ownerPassword, ownerEmail);
+  const [row] = await sql`select password_hash from users where id = ${uid}`;
+  if (verifyPassword(ownerPassword, row.password_hash as string)) return;
+  await sql`update users set password_hash = ${hashPassword(ownerPassword)}, sessions_valid_after = now() where id = ${uid}`;
+}
+
+/** issuedAt: when the session cookie was issued; a cookie older than the user's last password change is refused. */
+export async function loadViewer(sql: Sql, userId: number, issuedAt?: number): Promise<Viewer | null> {
   const [row] = await sql`
     select u.id, u.email, u.name, u.role, u.disabled_at,
+      floor(extract(epoch from u.sessions_valid_after) * 1000)::float8 as valid_after_ms,
       coalesce(array_agg(ut.team_id order by ut.team_id) filter (where ut.team_id is not null), '{}') as team_ids
     from users u
     left join user_teams ut on ut.user_id = u.id
     where u.id = ${userId}
     group by u.id`;
   if (!row || row.disabled_at) return null;
+  if (issuedAt !== undefined && Number(row.valid_after_ms) > issuedAt) return null;
   return {
     id: Number(row.id),
     email: row.email as string,

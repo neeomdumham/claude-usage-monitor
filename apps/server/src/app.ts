@@ -43,8 +43,8 @@ export async function migrate(sql: Sql) {
   if (PLUGIN_VERSION && /^\d+\.\d+\.\d+$/.test(PLUGIN_VERSION)) {
     // First boot with the table: the versions devices already run count as long released.
     await sql`insert into plugin_releases (version, first_seen_at)
-      select distinct substring(client_version from '^plugin-(\d+\.\d+\.\d+)$'), '-infinity'::timestamptz from installations
-      where client_version ~ '^plugin-\d+\.\d+\.\d+$' and not exists (select 1 from plugin_releases)
+      select distinct substring(client_version from '^plugin-([0-9]+[.][0-9]+[.][0-9]+)$'), '-infinity'::timestamptz from installations
+      where client_version ~ '^plugin-[0-9]+[.][0-9]+[.][0-9]+$' and not exists (select 1 from plugin_releases)
       on conflict do nothing`;
     await sql`insert into plugin_releases (version) values (${PLUGIN_VERSION}) on conflict do nothing`;
   }
@@ -156,7 +156,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
     const raw = await getSignedCookie(c, sessionSecret, 'owner');
     const session = typeof raw === 'string' ? decodeSessionCookie(raw) : null;
     if (!session) return c.json({ error: 'owner login required' }, 401);
-    const viewer = await loadViewer(sql, session.uid);
+    const viewer = await loadViewer(sql, session.uid, session.exp - SESSION_HOURS * 3600_000);
     if (!viewer) return c.json({ error: 'owner login required' }, 401);
     c.set('viewer', viewer);
     await next();
@@ -704,7 +704,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
         if (body.data.name !== undefined) await tx`update users set name = ${body.data.name} where id = ${id}`;
         if (nextEmail !== undefined) await tx`update users set email = ${nextEmail} where id = ${id}`;
         if (body.data.role !== undefined) await tx`update users set role = ${body.data.role} where id = ${id}`;
-        if (body.data.password !== undefined) await tx`update users set password_hash = ${hashPassword(body.data.password)} where id = ${id}`;
+        if (body.data.password !== undefined) await tx`update users set password_hash = ${hashPassword(body.data.password)}, sessions_valid_after = now() where id = ${id}`;
         if (body.data.disabled !== undefined) await tx`update users set disabled_at = ${body.data.disabled ? tx`now()` : null} where id = ${id}`;
         if (body.data.teamIds !== undefined) {
           await tx`delete from user_teams where user_id = ${id}`;

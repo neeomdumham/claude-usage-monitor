@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { checkInactiveDevices, cleanup, createApp, currentPolicy, migrate } from './app.ts';
 import { runGitSync } from './gitsync.ts';
+import { syncOwnerPassword } from './auth.ts';
 
 const url = process.env.TEST_DATABASE_URL;
 const sql = url ? postgres(url, { onnotice: () => {} }) : (null as never);
@@ -346,6 +347,39 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal((await owner('/api/dashboard/overview')).status, 200);
   });
 
+  test('a rotated OWNER_PASSWORD signs out old sessions and the old password stops working', async () => {
+    const login = (password: string, email?: string) => app.request('/api/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
+    });
+    await syncOwnerPassword(sql, 'pw');
+    assert.equal((await owner('/api/dashboard/overview')).status, 200, 'same password on reboot keeps sessions');
+    await syncOwnerPassword(sql, 'rotated-pw');
+    assert.equal((await owner('/api/dashboard/overview')).status, 401);
+    // The running app still holds the old env value until restart; the stored hash no longer matches it by email.
+    assert.equal((await login('pw', 'owner@local')).status, 200, 'env alias until the app restarts');
+    const fresh = createApp({ sql, ownerPassword: 'rotated-pw', sessionSecret: 'secret', secureCookies: false });
+    const r = (p: string, e?: string) => fresh.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e, password: p }) });
+    assert.equal((await r('pw', 'owner@local')).status, 401);
+    const ok = await r('rotated-pw');
+    assert.equal(ok.status, 200);
+    const c = ok.headers.get('set-cookie')!.split(';')[0];
+    assert.equal((await fresh.request('/api/dashboard/overview', { headers: { cookie: c } })).status, 200);
+  });
+
+  test('changing a user password signs out that user everywhere', async () => {
+    await owner('/api/dashboard/users', { method: 'POST', body: JSON.stringify({ email: 'lead@co.dev', name: 'L', password: 'lead-password-1', role: 'team_lead' }) });
+    const signIn = async (password: string) => (await app.request('/api/auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'lead@co.dev', password }),
+    })).headers.get('set-cookie')!.split(';')[0];
+    const old = await signIn('lead-password-1');
+    assert.equal((await app.request('/api/auth/me', { headers: { cookie: old } })).status, 200);
+    const [{ id }] = await sql`select id from users where email = 'lead@co.dev'`;
+    assert.equal((await owner(`/api/dashboard/users/${id}`, { method: 'PATCH', body: JSON.stringify({ password: 'lead-password-2' }) })).status, 200);
+    assert.equal((await app.request('/api/auth/me', { headers: { cookie: old } })).status, 401);
+    assert.equal((await app.request('/api/auth/me', { headers: { cookie: await signIn('lead-password-2') } })).status, 200);
+    assert.equal((await owner('/api/dashboard/overview')).status, 200, 'other users stay signed in');
+  });
+
   test('join rate limit keys on the address the proxy adds, not one the client claims', async () => {
     const bad = (claimed: string) => app.request('/api/enroll', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `${claimed}, 203.0.113.9` },
@@ -523,7 +557,12 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     await sql`insert into plugin_releases (version, first_seen_at) values ('0.0.1', now() - interval '3 days'), ('0.0.2', now() - interval '2 days')`;
     assert.equal((await (await owner('/api/dashboard/overview')).json()).latestPluginVersion, '0.0.2');
     await sql`update plugin_releases set first_seen_at = now() - interval '25 hours' where version = ${version}`;
-    assert.equal((await (await owner('/api/dashboard/overview')).json()).latestPluginVersion, version);
+    assert.equal((await (await owner('/api/dashboard/overview')).json()).latestPluginVersion, version);    // First boot with the table: versions devices already run are seeded as long released.
+    await enroll('Seeded');
+    await sql`update installations set client_version = 'plugin-0.0.3'`;
+    await sql`delete from plugin_releases`;
+    await migrate(sql);
+    assert.deepEqual((await sql`select version from plugin_releases where first_seen_at = '-infinity' order by version`).map((r) => r.version), ['0.0.3']);
   });
 
   test('multi-team RBAC: team leads see seat meters and only their own team; superadmin controls content toggle and admins', async () => {

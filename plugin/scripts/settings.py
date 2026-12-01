@@ -71,12 +71,21 @@ def marketplace_auto_update(s, on, settings_path, data_dir):
             del s["extraKnownMarketplaces"]
 
 
-def main(op, settings_path, data_dir=None, endpoint=None, capture="", auto_update=""):
+def main(op, settings_path, data_dir=None, endpoint=None, capture="", auto_update="", sh_exe=""):
     raw = read(settings_path)
     s = json.loads(raw) if raw else {}
     if op == "token":
         return (s.get("env") or {}).get("CLAUDE_CODE_OAUTH_TOKEN", "")
-    status_cmd, headers_cmd = data_dir + "/bin/statusline.sh", data_dir + "/bin/otel-headers.sh"
+    fwd = data_dir.replace("\\", "/")
+    d = fwd if sh_exe else data_dir
+
+    def cmd(script):
+        return f'"{sh_exe}" "{d}/bin/{script}"' if sh_exe else f"{d}/bin/{script}"
+
+    def ours(c, script):  # either form, so switching forms never chains our own status line
+        return isinstance(c, str) and f"{fwd}/bin/{script}" in c.replace("\\", "/")
+
+    status_cmd, headers_cmd = cmd("statusline.sh"), cmd("otel-headers.sh")
     before = json.dumps(s, sort_keys=True)
     if op == "merge":
         env = s.setdefault("env", {})
@@ -92,9 +101,11 @@ def main(op, settings_path, data_dir=None, endpoint=None, capture="", auto_updat
                 env[TRACES_ENDPOINT_KEY] = base + "/v1/traces"
         s["otelHeadersHelper"] = headers_cmd
         cur = s.get("statusLine")
-        if not cur or cur.get("command") != status_cmd:
+        if not cur or not ours(cur.get("command"), "statusline.sh"):
             write(data_dir + "/prev_statusline", cur["command"] if cur and cur.get("type") == "command" else "")
             s["statusLine"] = {**(cur or {}), "type": "command", "command": status_cmd}
+        else:
+            cur["command"] = status_cmd
         marketplace_auto_update(s, auto_update == "1", settings_path, data_dir)
     elif op == "unmerge":
         env = s.get("env")
@@ -103,9 +114,9 @@ def main(op, settings_path, data_dir=None, endpoint=None, capture="", auto_updat
                 env.pop(k, None)
             if not env:
                 del s["env"]
-        if s.get("otelHeadersHelper") == headers_cmd:
+        if ours(s.get("otelHeadersHelper"), "otel-headers.sh"):
             del s["otelHeadersHelper"]
-        if (s.get("statusLine") or {}).get("command") == status_cmd:
+        if ours((s.get("statusLine") or {}).get("command"), "statusline.sh"):
             prev = read(data_dir + "/prev_statusline")
             if prev:
                 s["statusLine"]["command"] = prev

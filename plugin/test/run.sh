@@ -280,6 +280,21 @@ if command -v shellcheck >/dev/null; then
   if out=$(shellcheck -s sh -S warning -e SC2034 "$ROOT"/scripts/*.sh "$0" 2>&1); then ok "shellcheck (POSIX sh)"; else bad "shellcheck (POSIX sh)" "$out"; fi
 fi
 
+# Windows: cmd hands a bare .sh path to the "pick an app" dialog, so the commands name Git's sh.exe.
+windows_commands() {
+  W=$WORK/win-$RT; mkdir -p "$W/data"; WS=$W/settings.json; X='C:/Program Files/Git/usr/bin/sh.exe'
+  tool() { PATH="$P" sh -c '. "${0%/*}/lib.sh"; settings_tool "$@"' "$ROOT/scripts/settings_tool" "$@"; }
+  printf '{"statusLine":{"type":"command","command":"%s"},"otelHeadersHelper":"%s"}' \
+    "$W/data/bin/statusline.sh" "$W/data/bin/otel-headers.sh" > "$WS"
+  printf 'echo PREV' > "$W/data/prev_statusline"
+  tool merge "$WS" "$W/data" "$API/v1/logs" "" "" "$X" >/dev/null
+  eq "windows ($RT): status line runs through sh.exe" "$(jq -r .statusLine.command "$WS")" "\"$X\" \"$W/data/bin/statusline.sh\""
+  eq "windows ($RT): telemetry headers run through sh.exe" "$(jq -r .otelHeadersHelper "$WS")" "\"$X\" \"$W/data/bin/otel-headers.sh\""
+  eq "windows ($RT): our old bare command is never chained as the user's" "$(cat "$W/data/prev_statusline")" "echo PREV"
+  tool unmerge "$WS" "$W/data" >/dev/null
+  eq "windows ($RT): uninstall restores the user's status line" "$(jq -c '[.statusLine.command, .otelHeadersHelper]' "$WS")" '["echo PREV",null]'
+}
+
 for RT in $RUNTIMES; do
   case $RT in
     node) P=/opt/node/bin:$PATH ;;  # the test image keeps node off PATH so the python3 run can't reach it
@@ -290,6 +305,7 @@ for RT in $RUNTIMES; do
     echo "# device: $SH + $RT"
     device
   done
+  windows_commands
 done
 
 echo "# join failures"

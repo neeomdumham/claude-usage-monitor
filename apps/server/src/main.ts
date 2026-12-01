@@ -3,7 +3,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import postgres from 'postgres';
 import { checkInactiveDevices, cleanup, createApp, currentPolicy, migrate } from './app.ts';
-import { ensureBootstrapSuperadmin } from './auth.ts';
+import { syncOwnerPassword } from './auth.ts';
 import { githubConfig } from './github.ts';
 import { gitlabConfig } from './gitlab.ts';
 import { gitConfigured, runGitSync } from './gitsync.ts';
@@ -18,7 +18,7 @@ const sql = postgres(env('DATABASE_URL'), { onnotice: () => {} });
 await migrate(sql);
 const ownerPassword = env('OWNER_PASSWORD');
 const ownerEmail = process.env.OWNER_EMAIL?.trim() || 'owner@local';
-await ensureBootstrapSuperadmin(sql, ownerPassword, ownerEmail);
+await syncOwnerPassword(sql, ownerPassword, ownerEmail);
 
 const git = { gitlab: gitlabConfig(), github: githubConfig() };
 const app = createApp({

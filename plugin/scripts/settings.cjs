@@ -4,6 +4,8 @@
 //   merge   <settings.json> <dataDir> <logsEndpoint> [capture] [autoUpdate]  -> prints "changed" | "unchanged"
 //           capture: comma list of what the admin switched on (prompts,tools,content); absent ones are removed
 //           autoUpdate: "1" turns on Claude Code's auto-update for this plugin's marketplace, anything else turns it off
+//           shExe: Windows only, Git's sh.exe. Claude Code runs these commands through cmd there, which hands a bare .sh
+//           path to Windows' "open with" picker, so the commands name the interpreter: "<sh.exe>" "<script>"
 //   unmerge <settings.json> <dataDir>                 -> prints "changed" | "unchanged"
 //   token   <settings.json>                           -> prints env.CLAUDE_CODE_OAUTH_TOKEN raw, for piping into a hash only
 const ENV_KEYS = {
@@ -56,13 +58,18 @@ function marketplaceAutoUpdate(s, on, settingsPath, dataDir, io) {
 }
 
 function main(argv, io) {
-  const [op, settingsPath, dataDir, endpoint, capture, autoUpdate] = argv;
+  const [op, settingsPath, dataDir, endpoint, capture, autoUpdate, shExe] = argv;
   const raw = io.read(settingsPath);
   const s = raw ? JSON.parse(raw) : {};
   if (op === 'token') return (s.env && s.env.CLAUDE_CODE_OAUTH_TOKEN) || '';
 
-  const statusCmd = dataDir + '/bin/statusline.sh';
-  const headersCmd = dataDir + '/bin/otel-headers.sh';
+  const dir = shExe ? String(dataDir).replace(/\\/g, '/') : dataDir;
+  const cmd = (script) => (shExe ? '"' + shExe + '" "' + dir + '/bin/' + script + '"' : dir + '/bin/' + script);
+  // Ours in either form (bare path or "<sh.exe>" "<path>"), so switching forms never chains our own status line.
+  const ours = (c, script) => typeof c === 'string' &&
+    c.replace(/\\/g, '/').indexOf(String(dataDir).replace(/\\/g, '/') + '/bin/' + script) !== -1;
+  const statusCmd = cmd('statusline.sh');
+  const headersCmd = cmd('otel-headers.sh');
   const before = JSON.stringify(s);
 
   if (op === 'merge') {
@@ -78,11 +85,11 @@ function main(argv, io) {
     }
     s.otelHeadersHelper = headersCmd;
     const cur = s.statusLine;
-    if (!cur || cur.command !== statusCmd) {
+    if (!cur || !ours(cur.command, 'statusline.sh')) {
       // Remember the user's own status line so ours can chain it (and uninstall can restore it).
       io.write(dataDir + '/prev_statusline', cur && cur.type === 'command' ? cur.command : '');
       s.statusLine = Object.assign({}, cur || {}, { type: 'command', command: statusCmd });
-    }
+    } else s.statusLine.command = statusCmd;
     marketplaceAutoUpdate(s, autoUpdate === '1', settingsPath, dataDir, io);
   } else if (op === 'unmerge') {
     if (s.env) {
@@ -92,8 +99,8 @@ function main(argv, io) {
       for (const k of CAPTURE_KEYS) delete s.env[k];
       if (!Object.keys(s.env).length) delete s.env;
     }
-    if (s.otelHeadersHelper === headersCmd) delete s.otelHeadersHelper;
-    if (s.statusLine && s.statusLine.command === statusCmd) {
+    if (ours(s.otelHeadersHelper, 'otel-headers.sh')) delete s.otelHeadersHelper;
+    if (s.statusLine && ours(s.statusLine.command, 'statusline.sh')) {
       const prev = io.read(dataDir + '/prev_statusline');
       if (prev) s.statusLine.command = prev;
       else delete s.statusLine;

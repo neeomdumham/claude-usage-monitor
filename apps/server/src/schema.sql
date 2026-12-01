@@ -231,6 +231,8 @@ create table if not exists users (
   disabled_at timestamptz,
   created_at timestamptz not null default now()
 );
+-- Sign-in cookies issued before this are refused: bumped on a password change or OWNER_PASSWORD rotation.
+alter table users add column if not exists sessions_valid_after timestamptz not null default '-infinity';
 
 create table if not exists user_teams (
   user_id bigint not null references users(id) on delete cascade,
