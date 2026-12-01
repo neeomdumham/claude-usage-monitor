@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.6.6 — 2026-12-01
+
 ### Fixed
 
 - The managed settings snippet now names the marketplace by its git URL. With the `github` shorthand, Claude Code
