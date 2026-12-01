@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Added
+
+- Moving the monitor to a new domain. `DOMAIN` takes several comma-separated names, and Caddy serves and certifies each
+  of them. Setting `PUBLIC_URL` to the new address moves every device there at its next session, telemetry included,
+  but only once the new address accepts that device's token. Devices that can't reach it stay where they are. Plugin
+  change.
 
 ## 0.6.6 — 2026-12-01
 

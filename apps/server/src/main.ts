@@ -28,6 +28,7 @@ const app = createApp({
   sessionSecret: env('SESSION_SECRET'),
   secureCookies: process.env.SECURE_COOKIES !== 'false',
   git,
+  publicUrl: process.env.PUBLIC_URL?.trim().replace(/\/+$/, '') || undefined,
 });
 
 const dist = process.env.DASHBOARD_DIST ?? new URL('../../dashboard/dist', import.meta.url).pathname;

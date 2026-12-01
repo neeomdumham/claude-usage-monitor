@@ -72,6 +72,16 @@ case "$POLICY" in
   *) CAPTURE=$(cat "$DATA/capture" 2>/dev/null); AUTOUPDATE=$(cat "$DATA/autoupdate" 2>/dev/null || echo 1) ;;
 esac
 
+# The monitor moved (PUBLIC_URL on the server): follow it once the new address answers for this device's token.
+NEW_SERVER=$(printf '%s' "$POLICY" | sed -n 's/.*"serverUrl" *: *"\([^"]*\)".*/\1/p')
+case "$NEW_SERVER" in
+  *[!A-Za-z0-9.:/_-]*) ;;
+  https://*|http://localhost|http://localhost:*|http://127.0.0.1|http://127.0.0.1:*)
+    [ "$NEW_SERVER" != "$SERVER" ] &&
+      curl -sS -m 5 -H "authorization: Bearer $TOKEN" "$NEW_SERVER/api/agent/policy" 2>/dev/null | grep -q '"revision"' &&
+      { printf '%s' "$NEW_SERVER" > "$DATA/server_url"; SERVER=$NEW_SERVER; } ;;
+esac
+
 # --- 2. settings: helpers live in the stable data dir (the plugin root moves on updates) ---
 cp "$HERE/statusline.sh" "$HERE/otel-headers.sh" "$DATA/bin/" && chmod 700 "$DATA/bin/statusline.sh" "$DATA/bin/otel-headers.sh"
 settings_tool merge "$SETTINGS" "$DATA" "$SERVER/v1/logs" "$CAPTURE" "${AUTOUPDATE:-}" >/dev/null 2>&1 || say "could not update $SETTINGS (needs node, python3, or macOS)"

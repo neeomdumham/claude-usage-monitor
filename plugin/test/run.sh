@@ -102,6 +102,15 @@ join_failures() {
   eq "org link: sessions starting together join once" "$(q "select count(*) - $HOSTS from installations")" 1
   eq "org link: the join lock is released" "$(ls -d "$D/join.lock" 2>/dev/null)" ""
   JOIN=
+
+  # The monitor moved: the test stack's PUBLIC_URL is http://localhost:8787, and 127.0.0.1 plays the old domain.
+  if [ "$API" = http://localhost:8787 ]; then
+    fresh; INVITE=$(link "$(invite "{\"name\":\"Old Domain $TAG\"}")"); start >/dev/null; INVITE=
+    printf '%s' http://127.0.0.1:8787 > "$D/server_url"
+    start >/dev/null
+    eq "moved monitor: the device follows the new address" "$(cat "$D/server_url")" "$API"
+    eq "moved monitor: telemetry follows it" "$(jq -r .env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT "$S")" "$API/v1/logs"
+  fi
 }
 
 device() {

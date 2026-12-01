@@ -189,7 +189,8 @@ export const DEFAULT_POLICY: PolicyData = {
   pluginAutoUpdate: true,
 };
 
-export const Policy = z.strictObject({ revision: z.int(), data: PolicyData });
+// serverUrl: the monitor's canonical address (PUBLIC_URL). Devices on another address move to it.
+export const Policy = z.strictObject({ revision: z.int(), data: PolicyData, serverUrl: z.url().optional() });
 export type Policy = z.infer<typeof Policy>;
 
 export const INVITE_PREFIX = 'ccm_inv_';

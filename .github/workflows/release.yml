@@ -245,7 +245,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: Production
-      url: https://claude-monitor.moeenmahmud.com
+      url: https://claude-monitor.tulip-tech.app
     permissions:
       contents: read
       id-token: write

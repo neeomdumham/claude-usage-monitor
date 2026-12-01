@@ -30,6 +30,7 @@ services:
       GITLAB_URL: ${GITLAB_URL:-https://gitlab.com}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_ORG: ${GITHUB_ORG:-}
+      PUBLIC_URL: ${PUBLIC_URL:-}
     restart: unless-stopped
 
   caddy:

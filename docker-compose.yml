@@ -164,6 +164,7 @@ services:
       OWNER_PASSWORD: pw
       SESSION_SECRET: plugin-test
       SECURE_COOKIES: "false"
+      PUBLIC_URL: http://localhost:8787 # a device on http://127.0.0.1:8787 moves here (plugin/test/run.sh)
     ports: ["127.0.0.1:8788:8787"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/api/health"]

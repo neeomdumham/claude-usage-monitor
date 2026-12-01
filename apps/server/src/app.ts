@@ -27,6 +27,8 @@ export type Sql = ReturnType<typeof postgres>;
 export type AppConfig = {
   sql: Sql; ownerPassword: string; ownerEmail?: string; sessionSecret: string; secureCookies: boolean;
   git?: GitSources; fetch?: typeof fetch;
+  /** Canonical https origin. Devices that joined on another address (an old domain) move to it. */
+  publicUrl?: string;
 };
 
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -102,7 +104,7 @@ async function retireReplaced(tx: Sql, instId: number) {
   }
 }
 
-export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch }: AppConfig) {
+export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch, publicUrl }: AppConfig) {
   const app = new Hono<{ Variables: { installationId: number; viewer: Viewer } }>();
   app.use('/api/*', bodyLimit({ maxSize: 1024 * 1024 }));
   app.use('/v1/*', bodyLimit({ maxSize: 5 * 1024 * 1024 })); // OTLP batches
@@ -338,7 +340,7 @@ export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sess
       where i.id = ${inst}`;
     const teamNs = (teamRow?.work_namespaces as string[] | undefined) ?? [];
     const workNamespaces = [...new Set([...pol.data.workNamespaces, ...teamNs])];
-    return c.json({ revision: pol.revision, data: { ...pol.data, workNamespaces } });
+    return c.json({ revision: pol.revision, data: { ...pol.data, workNamespaces }, ...(publicUrl ? { serverUrl: publicUrl } : {}) });
   });
 
   // On-device repository guard telemetry (warned or blocked outside-work attempt).
