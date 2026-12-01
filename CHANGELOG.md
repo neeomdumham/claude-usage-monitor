@@ -10,6 +10,9 @@ _Nothing yet._
 
 - Link a superadmin dashboard account to their People record to disable prompt text and keep session telemetry only
   for work repositories on that person's devices.
+- Set `EXCLUDED_DEVICE_HOSTNAMES` on the server to refuse enrollment and telemetry from matching devices.
+- Superadmins can permanently delete selected sessions and their linked telemetry from a person's profile when
+  `SADMIN_ALLOWED_DANGEROUS_ACTION=true`. Deletion is off by default and recorded in the audit log.
 
 ## 0.6.9 — 2026-12-01
 
