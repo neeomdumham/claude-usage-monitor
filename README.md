@@ -125,6 +125,15 @@ The range picker (Current 5h, This week, 7 days, or 30 days) scopes every page:
 
 ### Content capture
 
+To exempt a superadmin's own devices from prompt text and outside-repository collection, go to **Teams & Admins →
+Dashboard accounts → Edit account details** and link the superadmin to their People record. Devices linked to that person
+report session telemetry only for configured work repositories. Add at least one organization or team work namespace
+to retain work activity. Account-wide allowance readings still report.
+
+To exclude a device entirely, set `EXCLUDED_DEVICE_HOSTNAMES=personal-mbp,DESKTOP-ABC123` in the server's `.env`
+and recreate the app container with `docker compose up -d app`. Use the reported hostname from **Devices**. See
+[Device privacy](TRANSPARENCY.md#device-privacy) for what each control covers.
+
 Settings › Content capture has five switches, all off by default: prompt text, commands and tool input, file
 contents and diffs, API error messages, and GitLab commit messages and diffs. Each device applies them at the start
 of its next session and shows its user a notice naming what is now captured. The server drops content whose switch

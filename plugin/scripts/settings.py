@@ -107,7 +107,9 @@ def main(op, settings_path, data_dir=None, endpoint=None, capture="", auto_updat
         else:
             cur["command"] = status_cmd
         marketplace_auto_update(s, auto_update == "1", settings_path, data_dir)
-    elif op == "unmerge":
+    elif op in ("unmerge", "suspend"):
+        if op == "suspend" and not ours(s.get("otelHeadersHelper"), "otel-headers.sh"):
+            return "unchanged"
         env = s.get("env")
         if env is not None:
             for k in [*ENV_KEYS, ENDPOINT_KEY, METRICS_ENDPOINT_KEY, *CAPTURE_KEYS]:
@@ -122,7 +124,8 @@ def main(op, settings_path, data_dir=None, endpoint=None, capture="", auto_updat
                 s["statusLine"]["command"] = prev
             else:
                 del s["statusLine"]
-        marketplace_auto_update(s, False, settings_path, data_dir)
+        if op == "unmerge":
+            marketplace_auto_update(s, False, settings_path, data_dir)
     else:
         raise SystemExit("unknown op " + op)
     if json.dumps(s, sort_keys=True) == before:

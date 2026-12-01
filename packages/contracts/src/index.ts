@@ -17,7 +17,7 @@ export const ACTIVITY_EVENTS = [
 
 /** Categories the on-device prompt classifier may report. The prompt itself never leaves the laptop. */
 export const PROMPT_LABELS = ['credential-pasted', 'jailbreak-attempt', 'bulk-generation', 'non-work'] as const;
-export const PromptLabel = z.strictObject({ sessionId: id.nullable(), category: z.enum(PROMPT_LABELS) });
+export const PromptLabel = z.strictObject({ sessionId: id.nullable(), category: z.enum(PROMPT_LABELS), repo: repo.nullish() });
 
 /** On-device repository guard modes and reported enforcement events. */
 export const GUARD_MODES = ['off', 'warn', 'block'] as const;
@@ -111,9 +111,9 @@ export const AgentBatch = z.strictObject({
 });
 export type AgentBatch = z.infer<typeof AgentBatch>;
 
-export const SessionBinding = z.strictObject({ sessionId: id, credentialFp: sha256Hex.nullable() });
+export const SessionBinding = z.strictObject({ sessionId: id, credentialFp: sha256Hex.nullable(), repo: repo.nullish() });
 /** SHA-256 of the lowercased email git commits with on the device. Never the email itself. */
-export const GitIdentity = z.strictObject({ emailHash: sha256Hex });
+export const GitIdentity = z.strictObject({ emailHash: sha256Hex, repo: repo.nullish() });
 
 export const Heartbeat = z.strictObject({
   clientVersion: z.string().max(40),
@@ -204,6 +204,15 @@ export const EnrollRequest = z.strictObject({
 });
 export const EnrollResponse = z.strictObject({ installationId: z.int(), token: z.string(), person: z.string() });
 export type EnrollResponse = z.infer<typeof EnrollResponse>;
+
+export const AgentPolicyResponse = z.strictObject({
+  revision: z.int(),
+  data: PolicyData.extend({ workNamespaces: z.array(z.string().min(1).max(200)).max(60) }),
+  serverUrl: z.string().optional(),
+  workOnly: z.literal(true).optional(),
+  monitoringExcluded: z.literal(true).optional(),
+});
+export type AgentPolicyResponse = z.infer<typeof AgentPolicyResponse>;
 
 /** Upstream window lengths; boundaries always come from upstream resets_at. */
 export const WINDOW_SECONDS: Record<string, number> = {

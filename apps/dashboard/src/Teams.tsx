@@ -4,11 +4,14 @@ import type { Go } from './Home.tsx';
 import { ago, call, type AccountRow, type AdminUser, type Overview, type Person, type Team } from './lib.ts';
 import { Card, Modal, PageHead, Pill, RowMenu, Th } from './ui.tsx';
 
+type PersonOption = Pick<Person, 'id' | 'name' | 'teamId'>;
+
 export function TeamsPage({ data, go, onSelectTeam, reload }: {
   data: Overview; go: Go; onSelectTeam: (teamId: string) => void; reload: () => void;
 }) {
   const [teams, setTeams] = useState<Team[]>(data.teams);
   const [users, setUsers] = useState<AdminUser[]>([]);
+  const [people, setPeople] = useState<PersonOption[]>([]);
   const [teamModal, setTeamModal] = useState<{ mode: 'create' | 'edit'; team?: Team } | null>(null);
   const [userModal, setUserModal] = useState<{ mode: 'create' | 'edit'; user?: AdminUser } | null>(null);
   const [confirmDeleteTeam, setConfirmDeleteTeam] = useState<Team | null>(null);
@@ -16,12 +19,14 @@ export function TeamsPage({ data, go, onSelectTeam, reload }: {
   const [contentToggleBusy, setContentToggleBusy] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [t, u] = await Promise.all([
+    const [t, u, p] = await Promise.all([
       call<{ teams: Team[] }>('/api/dashboard/teams'),
       call<{ users: AdminUser[] }>('/api/dashboard/users'),
+      call<{ people: PersonOption[] }>('/api/dashboard/people/unassigned?includeAssigned=true'),
     ]);
     if (t.status === 200 && t.data) setTeams(t.data.teams);
     if (u.status === 200 && u.data) setUsers(u.data.users);
+    if (p.status === 200 && p.data) setPeople(p.data.people);
   }, []);
 
   useEffect(() => { loadAll(); }, [loadAll]);
@@ -136,6 +141,7 @@ export function TeamsPage({ data, go, onSelectTeam, reload }: {
                     </td>
                     <td className="px-3">
                       <Pill tone={u.disabled ? 'bad' : 'good'}>{u.disabled ? 'Disabled' : 'Active'}</Pill>
+                      {u.personId !== null && <p className="mt-1 text-xs text-muted">Linked to {people.find((p) => p.id === u.personId)?.name ?? `person #${u.personId}`}</p>}
                     </td>
                     <td className="px-3 text-right">
                       <RowMenu label={`Actions for ${u.name}`} items={[
@@ -191,6 +197,7 @@ export function TeamsPage({ data, go, onSelectTeam, reload }: {
           mode={userModal.mode}
           user={userModal.user}
           teams={teams}
+          people={people}
           isSelf={userModal.user?.id === data.viewer.id}
           onClose={() => setUserModal(null)}
           onSaved={() => { setUserModal(null); refresh(); }}
@@ -271,13 +278,14 @@ function TeamFormModal({ mode, team, onClose, onSaved }: {
   );
 }
 
-function UserFormModal({ mode, user, teams, isSelf, onClose, onSaved }: {
-  mode: 'create' | 'edit'; user?: AdminUser; teams: Team[]; isSelf: boolean; onClose: () => void; onSaved: () => void;
+function UserFormModal({ mode, user, teams, people, isSelf, onClose, onSaved }: {
+  mode: 'create' | 'edit'; user?: AdminUser; teams: Team[]; people: PersonOption[]; isSelf: boolean; onClose: () => void; onSaved: () => void;
 }) {
   const [name, setName] = useState(user?.name ?? '');
   const [email, setEmail] = useState(user?.email ?? '');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'superadmin' | 'team_lead'>(user?.role ?? 'team_lead');
+  const [personId, setPersonId] = useState(user?.personId ?? null);
   const [teamIds, setTeamIds] = useState<number[]>(user?.teamIds ?? (teams[0] ? [teams[0].id] : []));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -297,15 +305,17 @@ function UserFormModal({ mode, user, teams, isSelf, onClose, onSaved }: {
       return setError('New password must be at least 8 characters.');
     }
     setBusy(true);
+    const linkedPersonId = role === 'superadmin' ? personId : null;
     const r = mode === 'create'
       ? await call('/api/dashboard/users', 'POST', {
-          name: name.trim(), email: email.trim(), password, role,
+          name: name.trim(), email: email.trim(), password, role, personId: linkedPersonId,
           teamIds: role === 'team_lead' ? teamIds : [],
         })
       : await call(`/api/dashboard/users/${user!.id}`, 'PATCH', {
           name: name.trim(),
           ...(email.trim().toLowerCase() !== user!.email.toLowerCase() ? { email: email.trim() } : {}),
           ...(!isSelf ? { role } : {}),
+          ...(linkedPersonId !== user!.personId ? { personId: linkedPersonId } : {}),
           teamIds: role === 'team_lead' ? teamIds : [],
           ...(password ? { password } : {}),
         });
@@ -341,6 +351,20 @@ function UserFormModal({ mode, user, teams, isSelf, onClose, onSaved }: {
             <option value="superadmin">Superadmin (all teams & settings)</option>
           </select>
         </label>
+        {role === 'superadmin' && (
+          <label className="flex flex-col gap-1.5 text-sm font-medium">
+            Person whose devices get the exemption
+            <select value={personId ?? ''} onChange={(e) => setPersonId(e.target.value ? Number(e.target.value) : null)}
+              className="rounded-md border border-rule bg-paper px-3 py-2 text-sm font-normal">
+              <option value="">No linked person</option>
+              {personId !== null && !people.some((p) => p.id === personId) && <option value={personId}>{`Person #${personId}`}</option>}
+              {people.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}{p.teamId !== null ? ` · ${teams.find((t) => t.id === p.teamId)?.name ?? 'Team'}` : ''} (#{p.id})</option>
+              ))}
+            </select>
+            <span className="text-xs font-normal text-muted">These devices report session activity only for configured work repositories. Prompt text capture is off.</span>
+          </label>
+        )}
         {role === 'team_lead' && (
           <fieldset className="space-y-2">
             <legend className="text-sm font-medium">Assigned teams</legend>

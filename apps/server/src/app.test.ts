@@ -441,6 +441,105 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
   const otlpPost = (t: string, path: string, body: unknown) => app.request(path, { method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${t}` }, body: JSON.stringify(body) });
 
+  test('active linked superadmin devices keep work activity and skip prompt text', async () => {
+    const work = 'github.com/office/api';
+    const teamRepo = 'gitlab.com/dept/web';
+    const personal = 'github.com/office-personal/api';
+    const team = await (await owner('/api/dashboard/teams', {
+      method: 'POST', body: JSON.stringify({ name: 'Privacy test', workNamespaces: ['gitlab.com/dept'] }),
+    })).json();
+    const inv = await invite({ name: 'Admin person', teamId: team.id });
+    const first = (await (await redeem(inv.token, undefined, 'office')).json()).token;
+    const second = (await (await redeem(inv.token, undefined, 'home')).json()).token;
+    const other = await enroll('Other person');
+    const [{ id }] = await sql`select id from users where email = 'owner@local'`;
+    assert.equal((await owner(`/api/dashboard/users/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ personId: inv.personId }),
+    })).status, 200);
+    await setPolicy({ workNamespaces: ['github.com/office'], capturePrompts: true, captureFileContent: true });
+    const scoped = await (await agent(first, '/api/agent/policy')).json();
+    assert.equal(scoped.workOnly, true);
+    assert.equal(scoped.data.capturePrompts, false);
+    assert.deepEqual(scoped.data.workNamespaces, ['github.com/office', 'gitlab.com/dept']);
+    assert.equal((await (await agent(other, '/api/agent/policy')).json()).data.capturePrompts, true);
+
+    const log = (seq: number, repo?: string) => {
+      const body = promptLog(seq, 'private prompt');
+      if (repo) body.resourceLogs[0].scopeLogs[0].logRecords[0].attributes.push(...kvs({ 'vcs.repository.url.full': repo }));
+      return body;
+    };
+    const mixed = { resourceLogs: [log(1, work), log(2, personal), log(3)].flatMap((b) => b.resourceLogs) };
+    assert.equal((await otlpPost(first, '/v1/logs', mixed)).status, 200);
+    await otlpPost(second, '/v1/logs', log(4, teamRepo));
+    await otlpPost(other, '/v1/logs', log(5, personal));
+    assert.deepEqual((await sql`select repo from activity_events order by id`).map((r) => r.repo), [work, teamRepo, personal]);
+    assert.deepEqual((await sql`select repo from content_events where kind = 'prompt'`).map((r) => r.repo), [personal]);
+
+    await agent(first, '/api/agent/events', {
+      events: [{ ...ev('private', null), repo: personal }, { ...ev('work', null), repo: work }, ev('unknown', null)],
+      snapshots: [snap('five_hour', 2, nowSec() + 3600)],
+    });
+    await agent(first, '/api/agent/sessions', { sessionId: 'private', credentialFp: FP_A });
+    await agent(first, '/api/agent/sessions', { sessionId: 'work', credentialFp: FP_B, repo: teamRepo });
+    await agent(first, '/api/agent/labels', { sessionId: 'private', category: 'non-work', repo: personal });
+    await agent(first, '/api/agent/labels', { sessionId: 'work', category: 'non-work', repo: work });
+    assert.equal((await agent(first, '/api/agent/git-identity', { emailHash: FP_A, repo: personal })).status, 403);
+    assert.equal((await agent(first, '/api/agent/git-identity', { emailHash: FP_B, repo: work })).status, 200);
+    assert.equal((await agent(first, '/api/agent/guard', {
+      hook: 'PreToolUse', sessionId: 'private', reason: 'outside_repo', action: 'warned', repo: personal, toolName: 'Bash',
+    })).status, 200);
+    assert.deepEqual((await sql`select source_event_id from usage_events`).map((r) => r.source_event_id), ['work']);
+    assert.deepEqual((await sql`select session_id from session_bindings`).map((r) => r.session_id), ['work']);
+    assert.deepEqual((await sql`select session_id from activity_events where event_name in ('prompt_label', 'guard_event')`).map((r) => r.session_id), ['work']);
+    assert.deepEqual((await sql`select email_hash from person_email_hashes`).map((r) => r.email_hash), [FP_B]);
+    assert.equal((await sql`select count(*)::int as n from quota_snapshots`)[0].n, 1);
+
+    const now = String(BigInt(Date.now()) * 1_000_000n);
+    const traces = [work, personal, null].map((repo, i) => ({
+      name: 'claude_code.tool', spanId: `span-${i}`, startTimeUnixNano: now,
+      attributes: kvs({ tool_name: 'Edit', ...(repo ? { 'vcs.repository.url.full': repo } : {}) }),
+      events: [{ name: 'tool.output', attributes: kvs({ diff: '-a\n+b' }) }],
+    }));
+    assert.equal((await otlpPost(first, '/v1/traces', { resourceSpans: [{ scopeSpans: [{ spans: traces }] }] })).status, 200);
+    const dataPoints = [teamRepo, personal, null].map((repo) => ({
+      attributes: repo ? kvs({ 'vcs.repository.url.full': repo }) : [], startTimeUnixNano: now, timeUnixNano: now, asInt: '1',
+    }));
+    assert.equal((await otlpPost(first, '/v1/metrics', {
+      resourceMetrics: [{ scopeMetrics: [{ metrics: [{ name: 'claude_code.commit.count', sum: { aggregationTemporality: 1, dataPoints } }] }] }],
+    })).status, 200);
+    assert.deepEqual((await sql`select repo from content_events where kind = 'diff'`).map((r) => r.repo), [work]);
+    assert.deepEqual((await sql`select repo from metric_points`).map((r) => r.repo), [teamRepo]);
+
+    assert.equal((await owner(`/api/dashboard/users/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ personId: null }),
+    })).status, 200);
+    assert.equal((await (await agent(first, '/api/agent/policy')).json()).data.capturePrompts, true);
+  });
+
+  test('hostname exclusions block new enrollment and every data route for already enrolled devices', async () => {
+    const token = await enroll('Laptop owner');
+    await sql`update installations set name = 'Renamed display label', last_heartbeat_at = now() - interval '30 days'`;
+    const filtered = createApp({
+      sql, ownerPassword: 'pw', sessionSecret: 'secret', secureCookies: false, excludedDeviceHostnames: [' MBP '],
+    });
+    const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
+    const inv = await invite({ name: 'New device' });
+    const refused = await filtered.request('/api/enroll', {
+      method: 'POST', headers, body: JSON.stringify({ invite: inv.token, hostname: 'MbP' }),
+    });
+    assert.equal(refused.status, 403);
+    assert.equal((await refused.json()).code, 'device_excluded');
+    assert.equal((await redeem(inv.token, undefined, 'mbp-spare')).status, 200, 'excluded enrollment does not consume an invite');
+    const response = await filtered.request('/api/agent/policy', { headers });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).monitoringExcluded, true);
+    for (const path of ['/api/agent/events', '/api/agent/guard', '/api/agent/labels', '/api/agent/sessions',
+      '/api/agent/git-identity', '/api/agent/heartbeat', '/v1/logs', '/v1/traces', '/v1/metrics']) {
+      assert.equal((await filtered.request(path, { method: 'POST', headers, body: '{}' })).status, 403, path);
+    }
+    assert.equal(await checkInactiveDevices(sql, fakeFetch, { ...(await currentPolicy(sql)).data, inactiveDaysAlert: 1 }, ['mbp']), 0);
+  });
+
   test('content capture: off by default, follows the switch at arrival time, listed for the owner only', async () => {
     const t = await enroll('Nila');
     await otlpPost(t, '/v1/logs', promptLog(1, 'before the switch'));

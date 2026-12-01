@@ -5,6 +5,7 @@
 
 x-secrets: &secrets
   OWNER_EMAIL: ${OWNER_EMAIL:-}
+  EXCLUDED_DEVICE_HOSTNAMES: ${EXCLUDED_DEVICE_HOSTNAMES:-}
   OWNER_PASSWORD: ${OWNER_PASSWORD:-}
   SESSION_SECRET: ${SESSION_SECRET:-}
   GITLAB_TOKEN: ${GITLAB_TOKEN:-}
@@ -165,6 +166,7 @@ services:
       SESSION_SECRET: plugin-test
       SECURE_COOKIES: "false"
       PUBLIC_URL: http://localhost:8787 # a device on http://127.0.0.1:8787 moves here (plugin/test/run.sh)
+      EXCLUDED_DEVICE_HOSTNAMES: privacy-excluded-test
     ports: ["127.0.0.1:8788:8787"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/api/health"]

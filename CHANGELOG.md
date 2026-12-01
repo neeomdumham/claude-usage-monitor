@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Added
+
+- Link a superadmin dashboard account to their People record to disable prompt text and keep session telemetry only
+  for work repositories on that person's devices.
+- Set `EXCLUDED_DEVICE_HOSTNAMES` on the server to refuse enrollment and telemetry from matching devices.
 
 ## 0.6.9 — 2026-12-01
 

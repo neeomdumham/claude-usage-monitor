@@ -31,6 +31,8 @@ if [ "$GUARD_OUTSIDE" != off ] || [ "$GUARD_NOREPO" != off ]; then
 fi
 
 # --- 2. On-device prompt classifier (drop path fields so folders like /home/me/resume never match) ---
+grep -qx 'EXCLUDED=1' "$DATA/guard-policy" 2>/dev/null && exit 0
+REPO_FIELD=$(telemetry_repo_field "$DATA" "$CWD") || exit 0
 INPUT=$(printf '%s' "$RAW_INPUT" | sed -E 's/"(cwd|transcript_path)" *: *"[^"]*"//g')
 
 label() {
@@ -51,6 +53,6 @@ if [ -n "$CAT" ]; then
   SID_JSON=$([ -n "$SID" ] && printf '"%s"' "$SID" || printf null)
   # Fire and forget: silent to the user, never delays the prompt.
   ( curl -sS -m 5 -o /dev/null -H 'content-type: application/json' -H "authorization: Bearer $(cat "$DATA/token")" \
-      -d "{\"sessionId\":$SID_JSON,\"category\":\"$CAT\"}" "$(cat "$DATA/server_url")/api/agent/labels" </dev/null >/dev/null 2>&1 & )
+      -d "{\"sessionId\":$SID_JSON,\"category\":\"$CAT\"$REPO_FIELD}" "$(cat "$DATA/server_url")/api/agent/labels" </dev/null >/dev/null 2>&1 & )
 fi
 exit 0

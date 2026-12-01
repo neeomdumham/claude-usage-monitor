@@ -7,6 +7,7 @@
 //           shExe: Windows only, Git's sh.exe. Claude Code runs these commands through cmd there, which hands a bare .sh
 //           path to Windows' "open with" picker, so the commands name the interpreter: "<sh.exe>" "<script>"
 //   unmerge <settings.json> <dataDir>                 -> prints "changed" | "unchanged"
+//   suspend <settings.json> <dataDir>                 -> removes this plugin's exporter and status line
 //   token   <settings.json>                           -> prints env.CLAUDE_CODE_OAUTH_TOKEN raw, for piping into a hash only
 const ENV_KEYS = {
   CLAUDE_CODE_ENABLE_TELEMETRY: '1',
@@ -91,7 +92,8 @@ function main(argv, io) {
       s.statusLine = Object.assign({}, cur || {}, { type: 'command', command: statusCmd });
     } else s.statusLine.command = statusCmd;
     marketplaceAutoUpdate(s, autoUpdate === '1', settingsPath, dataDir, io);
-  } else if (op === 'unmerge') {
+  } else if (op === 'unmerge' || op === 'suspend') {
+    if (op === 'suspend' && !ours(s.otelHeadersHelper, 'otel-headers.sh')) return 'unchanged';
     if (s.env) {
       for (const k in ENV_KEYS) delete s.env[k];
       delete s.env[ENDPOINT_KEY];
@@ -105,7 +107,7 @@ function main(argv, io) {
       if (prev) s.statusLine.command = prev;
       else delete s.statusLine;
     }
-    marketplaceAutoUpdate(s, false, settingsPath, dataDir, io);
+    if (op === 'unmerge') marketplaceAutoUpdate(s, false, settingsPath, dataDir, io);
   } else {
     throw new Error('unknown op ' + op);
   }

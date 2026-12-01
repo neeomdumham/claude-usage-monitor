@@ -5,9 +5,24 @@ monitor shows admins how each account's allowance is used, so everyone keeps acc
 sends. The list is enforced in code: the server keeps only the fields named here (`apps/server/src/otlp.ts`)
 and drops the rest on arrival.
 
-**Two levels.** Usage metadata (the first table below) is always collected. Content (your prompts, the
+**Two levels.** Usage metadata (the first table below) is collected by default. Content (your prompts, the
 commands Claude runs, file contents, diffs and more) is collected only while a superadmin has switched it on.
 Every switch starts off and applies from the device's next session.
+
+## Device privacy
+
+An active superadmin can link their dashboard account to their People record. For devices assigned to that person,
+the monitor discards prompt text and session telemetry outside the configured organization and team work repositories.
+It also discards session telemetry with a missing repository. Account-wide allowance readings and device heartbeats
+still contribute to monitoring. Account readings can include usage from sessions the server discarded. Repository guard
+settings still apply, and enabled tools, traces, and errors in work repositories can contain text also used in a prompt.
+
+The server operator can set `EXCLUDED_DEVICE_HOSTNAMES` to a comma-separated list of enrolled hostnames. Matching
+ignores case. The server refuses enrollment and telemetry from matching devices, including allowance readings and
+heartbeats. At the next session with the current plugin, devices suspend the monitor's exporter and status-line reporting.
+These rules apply to new telemetry. The server enforces them on arrival, including for older plugins and cached policy.
+Claude Code's native exporter can still send outside-work events for the server to discard. Independent Git provider
+sync and existing data follow their existing settings and retention periods.
 
 ## Who sees it
 
@@ -23,7 +38,7 @@ Discord, or webhook channel for operational alerts such as disabled hooks or out
 - Allowance readings, your device's record (hostname, OS, join IP) and the token fingerprint: no time limit.
   Removing a device stops it reporting but keeps its record; deleting it is done by the admin in the database.
 
-## Always collected
+## Usage metadata
 
 | What | Example | Why |
 |---|---|---|

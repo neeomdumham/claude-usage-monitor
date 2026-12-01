@@ -31,6 +31,7 @@ services:
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       GITHUB_ORG: ${GITHUB_ORG:-}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      EXCLUDED_DEVICE_HOSTNAMES: ${EXCLUDED_DEVICE_HOSTNAMES:-}
     restart: unless-stopped
 
   caddy:

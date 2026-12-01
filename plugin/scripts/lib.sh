@@ -71,6 +71,8 @@ write_guard_policy() {
     printf 'UPDATED=%s\n' "$(date +%s)"
     printf 'OUTSIDE=%s\n' "${_gp_out:-off}"
     printf 'NOREPO=%s\n' "${_gp_no:-off}"
+    case "$_gp_json" in *'"workOnly":true'*) printf 'WORK_ONLY=1\n' ;; esac
+    case "$_gp_json" in *'"monitoringExcluded":true'*) printf 'EXCLUDED=1\n' ;; esac
     if [ -n "$_gp_ns" ]; then
       printf '%s\n' "$_gp_ns" | tr ',' '\n' | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//' | tr '[:upper:]' '[:lower:]' | while IFS= read -r _ns; do
         [ -n "$_ns" ] && printf 'NS=%s\n' "$_ns"
@@ -128,6 +130,17 @@ repo_matches_namespaces() {
   [ "$_rm_count" -eq 0 ] || [ "$_rm_matched" -eq 1 ]
 }
 
+# On work-only devices, add a matching work repository to hook telemetry or skip it.
+# The normal path omits the field so current plugins can still talk to older servers.
+telemetry_repo_field() {
+  _tr_policy="$1/guard-policy"
+  grep -qx 'WORK_ONLY=1' "$_tr_policy" 2>/dev/null || return 0
+  _tr_repo=$(repo_for_dir "$2")
+  case "$_tr_repo" in ''|*[!A-Za-z0-9._/:@-]*) return 1 ;; esac
+  [ "${#_tr_repo}" -le 200 ] && grep -q '^NS=' "$_tr_policy" && repo_matches_namespaces "$_tr_repo" "$_tr_policy" || return 1
+  printf ',"repo":"%s"' "$_tr_repo"
+}
+
 # Evaluate a directory against cached guard policy. Sets GUARD_ACTION, GUARD_REASON, GUARD_REPO.
 eval_dir_guard() {
   _ed_dir="$1"
@@ -151,6 +164,7 @@ eval_dir_guard() {
 # Fire-and-forget guard telemetry to /api/agent/guard. Never blocks or fails the hook.
 post_guard_event() {
   _pg_data="$1"
+  grep -qx 'EXCLUDED=1' "$_pg_data/guard-policy" 2>/dev/null && return 0
   _pg_sid=$(printf '%s' "$2" | tr -cd 'A-Za-z0-9_-' | cut -c1-120)
   _pg_hook="$3"
   _pg_act="$4"

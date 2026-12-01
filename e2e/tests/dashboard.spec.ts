@@ -35,6 +35,25 @@ test('sign-in: a wrong password is refused, the right one opens the dashboard', 
   await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
 });
 
+test('a superadmin can link and unlink their People record', async ({ page }) => {
+  await signIn(page);
+  await open(page, 'teams?team=2', 'Teams & Admins');
+  const edit = async () => {
+    await page.getByRole('button', { name: 'Actions for Owner' }).click();
+    await page.getByText('Edit account details', { exact: true }).click();
+  };
+  await edit();
+  const person = page.getByRole('combobox', { name: /person whose devices/i });
+  await person.selectOption({ label: 'Rafi Ahmed · Backend (#1)' });
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Linked to Rafi Ahmed')).toBeVisible();
+  await edit();
+  await expect(person).toHaveValue('1');
+  await person.selectOption('');
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  await expect(page.getByText('Linked to Rafi Ahmed')).toHaveCount(0);
+});
+
 for (const scheme of ['light', 'dark'] as const) {
   for (const [width, label] of [[1440, 'desktop'], [390, 'phone']] as const) {
     test(`every page renders cleanly: ${label}, ${scheme}`, async ({ browser }) => {

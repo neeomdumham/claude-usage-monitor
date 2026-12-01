@@ -7,6 +7,7 @@ INPUT=$(cat)
 if [ -s "$DATA/prev_statusline" ]; then
   printf '%s' "$INPUT" | sh -c "$(cat "$DATA/prev_statusline")"
 fi
+grep -qx 'EXCLUDED=1' "$DATA/guard-policy" 2>/dev/null && exit 0
 
 case "$INPUT" in *'"rate_limits"'*) ;; *) exit 0 ;; esac
 [ -s "$DATA/token" ] && [ -s "$DATA/server_url" ] || exit 0

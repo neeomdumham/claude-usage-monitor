@@ -268,6 +268,29 @@ device() {
     "select count(*) >= 1 from admin_alerts where installation_id = $INST and kind = 'outside_blocked'" t
   policy '{"workNamespaces":[],"outsideRepoMode":"off","noRepoMode":"off"}'
 
+  q "update users set person_id = (select person_id from installations where id = $INST) where email = 'owner@local'"
+  policy '{"workNamespaces":["github.com/tulip-tech"],"capturePrompts":true}'
+  hook session-start.sh "{\"session_id\":\"$SID-private\",\"cwd\":\"$OUT_REPO\"}" >/dev/null
+  eq "superadmin: prompt text remains off" "$(jq -r .env.OTEL_LOG_USER_PROMPTS "$S")" null
+  eq "superadmin: outside session has no binding" "$(q "select count(*) from session_bindings where session_id = '$SID-private'")" 0
+  hook session-start.sh "{\"session_id\":\"$SID-work\",\"cwd\":\"$WORK_REPO\"}" >/dev/null
+  eq "superadmin: work session binds to the device" "$(q "select installation_id from session_bindings where session_id = '$SID-work'")" "$INST"
+  hook classify-prompt.sh "{\"session_id\":\"$SID-work\",\"cwd\":\"$WORK_REPO\",\"prompt\":\"polish my resume\"}" >/dev/null
+  eventually "superadmin: work prompt label reaches the server" "select count(*) from activity_events where session_id = '$SID-work' and event_name = 'prompt_label'" 1
+  q "update users set person_id = null where email = 'owner@local'"
+  policy '{"workNamespaces":[],"capturePrompts":false}'
+
+  OLD_HOST=$(q "select hostname from installations where id = $INST")
+  q "update installations set hostname = 'Privacy-Excluded-Test' where id = $INST"
+  eq "excluded device: session start remains silent" "$(start "$SID-excluded")" ""
+  eq "excluded device: monitor's exporter is removed" "$(jq -r .env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT "$S")" null
+  eq "excluded device: previous status line is restored" "$(jq -r .statusLine.command "$S")" "echo PREV"
+  eq "excluded device: cached helper omits monitor authorization" "$(sh "$D/bin/otel-headers.sh")" '{}'
+  eq "excluded device: cached statusline still renders" "$(sl)" PREV
+  q "update installations set hostname = '$OLD_HOST' where id = $INST"
+  start "$SID-resumed" >/dev/null
+  eq "removed from exclusion: exporter resumes" "$(jq -r .env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT "$S")" "$API/v1/logs"
+
   out=$(env HOME="$H" CLAUDE_CONFIG_DIR="$H/.claude" PATH="$P" "$SH" "$ROOT/scripts/uninstall.sh" "$D")
   has "uninstall reports a change" "$out" "settings: changed"
   eq "uninstall restores the original settings" "$(jq -S . "$S")" "$(printf '%s' "$ORIG" | jq -S .)"

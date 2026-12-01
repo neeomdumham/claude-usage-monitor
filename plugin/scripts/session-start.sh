@@ -45,6 +45,7 @@ if [ -n "${JOINING:-}" ]; then
   RESP=$(curl -sS -m 10 -H 'content-type: application/json' \
     -d "{\"invite\":\"$CODE\",\"hostname\":\"$HOST\",\"os\":\"$OS\",\"pluginVersion\":\"$VERSION\"}" "$SERVER/api/enroll" 2>/dev/null)
   TOKEN=$(printf '%s' "$RESP" | sed -n 's/.*"token" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
+  case "$RESP" in *'"code":"device_excluded"'*) exit 0 ;; esac
   [ -n "$TOKEN" ] || say "couldn't join $SERVER: the invite is used up, expired or replaced. Ask your admin for a new link and update it in /plugin"
   PERSON=$(printf '%s' "$RESP" | sed -n 's/.*"person" *: *"\([^"]*\)".*/\1/p' | clean)
   printf '%s' "$TOKEN" > "$DATA/token"
@@ -84,6 +85,10 @@ esac
 
 # --- 2. settings: helpers live in the stable data dir (the plugin root moves on updates) ---
 cp "$HERE/statusline.sh" "$HERE/otel-headers.sh" "$DATA/bin/" && chmod 700 "$DATA/bin/statusline.sh" "$DATA/bin/otel-headers.sh"
+if grep -qx 'EXCLUDED=1' "$DATA/guard-policy" 2>/dev/null; then
+  settings_tool suspend "$SETTINGS" "$DATA" >/dev/null 2>&1
+  exit 0
+fi
 # Windows: name Git's sh.exe in the commands, or cmd opens the "pick an app" dialog for a bare .sh path.
 SH_EXE=
 case "$(uname -s 2>/dev/null)" in
@@ -91,28 +96,28 @@ case "$(uname -s 2>/dev/null)" in
 esac
 settings_tool merge "$SETTINGS" "$DATA" "$SERVER/v1/logs" "$CAPTURE" "${AUTOUPDATE:-}" "$SH_EXE" >/dev/null 2>&1 || say "could not update $SETTINGS (needs node, python3, or macOS)"
 
-# --- 3. session -> credential binding. The token is read only from the settings file's env
-# (hooks never see it in their own environment) and only its SHA-256 leaves this machine.
-SID=$(printf '%s' "$INPUT" | sed -n 's/.*"session_id" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
-FP=$(settings_tool token "$SETTINGS" 2>/dev/null | tr -d '\r\n' | { t=$(cat); [ -n "$t" ] && printf '%s' "$t" | sha256; })
-case "$FP" in [0-9a-f]*) FPJSON="\"$FP\"" ;; *) FPJSON=null ;; esac
-post() { curl -sS -m 5 -o /dev/null -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d "$2" "$SERVER$1" 2>/dev/null; }
-[ -n "$SID" ] && post /api/agent/sessions "{\"sessionId\":\"$SID\",\"credentialFp\":$FPJSON}"
-
-# --- git identity: SHA-256 of the email git commits with in this folder (never the email), sent once per value, so
-# the admin's commit sync credits this person without mapping emails by hand. Older servers 404; it retries then.
 CWD=$(printf '%s' "$INPUT" | sed -n 's/.*"cwd" *: *"\([^"]*\)".*/\1/p')
-GEMAIL=$({ git -C "${CWD:-.}" config user.email || git config --global user.email; } 2>/dev/null | head -n 1 | tr -d ' \r\n' | tr '[:upper:]' '[:lower:]')
-if [ -n "$GEMAIL" ]; then
-  GHASH=$(printf '%s' "$GEMAIL" | sha256)
-  grep -qx "$GHASH" "$DATA/git_email_hashes" 2>/dev/null || {
-    curl -sSf -m 5 -o /dev/null -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" \
-      -d "{\"emailHash\":\"$GHASH\"}" "$SERVER/api/agent/git-identity" 2>/dev/null && printf '%s\n' "$GHASH" >> "$DATA/git_email_hashes"
-  }
+post() { curl -sS -m 5 -o /dev/null -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" -d "$2" "$SERVER$1" 2>/dev/null; }
+if REPO_FIELD=$(telemetry_repo_field "$DATA" "$CWD"); then
+  # --- 3. session -> credential binding. Only the credential's SHA-256 leaves the device.
+  SID=$(printf '%s' "$INPUT" | sed -n 's/.*"session_id" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
+  FP=$(settings_tool token "$SETTINGS" 2>/dev/null | tr -d '\r\n' | { t=$(cat); [ -n "$t" ] && printf '%s' "$t" | sha256; })
+  case "$FP" in [0-9a-f]*) FPJSON="\"$FP\"" ;; *) FPJSON=null ;; esac
+  [ -n "$SID" ] && post /api/agent/sessions "{\"sessionId\":\"$SID\",\"credentialFp\":$FPJSON$REPO_FIELD}"
+
+  # Report a hash of the Git email once per value so commit sync can credit the right person.
+  GEMAIL=$({ git -C "${CWD:-.}" config user.email || git config --global user.email; } 2>/dev/null | head -n 1 | tr -d ' \r\n' | tr '[:upper:]' '[:lower:]')
+  if [ -n "$GEMAIL" ]; then
+    GHASH=$(printf '%s' "$GEMAIL" | sha256)
+    grep -qx "$GHASH" "$DATA/git_email_hashes" 2>/dev/null || {
+      curl -sSf -m 5 -o /dev/null -H 'content-type: application/json' -H "authorization: Bearer $TOKEN" \
+        -d "{\"emailHash\":\"$GHASH\"$REPO_FIELD}" "$SERVER/api/agent/git-identity" 2>/dev/null && printf '%s\n' "$GHASH" >> "$DATA/git_email_hashes"
+    }
+  fi
 fi
 
 # --- 4. heartbeat ---
-post /api/agent/heartbeat "{\"clientVersion\":\"$VERSION\",\"appliedPolicyRevision\":$POLICY_REV,\"capabilities\":{\"otlpDirect\":true,\"statuslineBridge\":true,\"repoGuard\":true,\"tokenFingerprint\":$([ "$FPJSON" = null ] && echo false || echo true)},\"queueDepth\":0,\"droppedCount\":0}"
+post /api/agent/heartbeat "{\"clientVersion\":\"$VERSION\",\"appliedPolicyRevision\":$POLICY_REV,\"capabilities\":{\"otlpDirect\":true,\"statuslineBridge\":true,\"repoGuard\":true,\"tokenFingerprint\":$([ "${FPJSON:-null}" = null ] && echo false || echo true)},\"queueDepth\":0,\"droppedCount\":0}"
 
 printf '%s' "$CAPTURE" > "$DATA/capture"
 printf '%s' "${AUTOUPDATE:-}" > "$DATA/autoupdate"

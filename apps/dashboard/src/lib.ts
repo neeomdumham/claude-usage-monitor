@@ -10,7 +10,7 @@ export type Team = {
 };
 export type AdminUser = {
   id: number; email: string; name: string; role: 'superadmin' | 'team_lead';
-  teamIds: number[]; disabled: boolean; createdAt: string;
+  teamIds: number[]; personId: number | null; disabled: boolean; createdAt: string;
 };
 export type AdminAlert = {
   id: number; kind: AlertKind; severity: 'warn' | 'critical';
@@ -35,7 +35,7 @@ export type Row = {
 export type Installation = {
   id: number; name: string; personId: number | null; hostname: string | null; os: string | null;
   joinedIp: string | null; joinedAt: string; lastHeartbeatAt: string | null; lastSeenAt: string | null; clientVersion: string | null;
-  appliedPolicyRevision: number | null; queueDepth: number; droppedCount: number; revoked: boolean;
+  appliedPolicyRevision: number | null; queueDepth: number; droppedCount: number; revoked: boolean; monitoringExcluded: boolean;
   capabilities: Record<string, boolean>;
   accountId: number | null; accountLabel: string | null; // the Claude account this device last reported
 };
