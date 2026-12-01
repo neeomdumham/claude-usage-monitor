@@ -664,8 +664,16 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     });
     assert.equal(webhookCalls.length, 2, 'second identical alert within 60m cooldown does not re-notify webhook');
 
-    // 4. Plugin disabled detector: stale heartbeat (>90s) + OTLP request for unbound session -> critical alert.
+    // 4. Plugin disabled detector. One IDE session without hooks on a device that heartbeated today: no alert.
     await sql`update installations set last_heartbeat_at = now() - interval '10 minutes' where id = ${rafiDev.installationId}`;
+    await app.request('/v1/logs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${rafiDev.token}` },
+      body: JSON.stringify(otlp('sess-ide-no-hooks', 'req-ide-no-hooks')),
+    });
+    assert.equal(webhookCalls.length, 2, 'a single session without hooks is not a disabled plugin');
+    // No heartbeat for over a day while telemetry keeps arriving -> critical alert.
+    await sql`update installations set last_heartbeat_at = now() - interval '25 hours' where id = ${rafiDev.installationId}`;
     const otlpRes = await app.request('/v1/logs', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${rafiDev.token}` },

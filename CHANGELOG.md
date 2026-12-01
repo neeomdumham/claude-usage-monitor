@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Fixed
+
+- "Plugin hooks disabled" no longer fires for a single session without hooks. The VS Code extension and Claude
+  Desktop sometimes start a session without running the plugin, on devices where it runs fine in other sessions,
+  and the alert fired 90 seconds after the last heartbeat. It now fires only when a device has sent no heartbeat
+  for a day while its telemetry keeps arriving, which is what a disabled or broken plugin looks like.
 
 ## 0.6.7 — 2026-12-01
 

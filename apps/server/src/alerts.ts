@@ -32,7 +32,10 @@ export type AlertInput = {
 };
 
 const WEBHOOK_COOLDOWN_MS = 60 * 60_000;
-const PLUGIN_HEARTBEAT_GRACE_MS = 90_000;
+// One session without hooks is normal: the VS Code extension and Claude Desktop sometimes start a session without
+// running SessionStart, on devices whose other sessions run it. A disabled plugin stops every heartbeat, so only a
+// device silent for a day while its telemetry keeps arriving raises the alert.
+const PLUGIN_HEARTBEAT_GRACE_MS = 24 * 3600_000;
 
 const utcDay = (d = new Date()) => d.toISOString().slice(0, 10);
 function isoWeek(d = new Date()): string {
@@ -160,7 +163,7 @@ export async function raiseAlert(sql: Sql, f: typeof fetch, policy: PolicyData, 
 /**
  * Detector 1: Plugin hooks disabled.
  * OTLP env vars live in ~/.claude/settings.json, so disabling the plugin stops SessionStart (no session_bindings
- * and no heartbeat) while OTLP api_request telemetry keeps arriving.
+ * and no heartbeat) while OTLP api_request telemetry keeps arriving. Fires only after a day with no heartbeat.
  */
 export async function detectPluginDisabled(
   sql: Sql, f: typeof fetch, policy: PolicyData, instId: number, events: UsageEvent[],
@@ -196,7 +199,7 @@ export async function detectPluginDisabled(
     personName: inst.person_name as string | null,
     deviceName: inst.device_name as string,
     title: `Plugin hooks disabled on ${who}'s device`,
-    message: `API telemetry arrived from ${inst.device_name} without a SessionStart binding or recent heartbeat (last heartbeat: ${lastHb}). The usage-monitor plugin may have been disabled in Claude Code.`,
+    message: `Claude Code on ${inst.device_name} keeps sending API telemetry, but the usage-monitor plugin hasn't started in any session for over a day (last heartbeat: ${lastHb}). The plugin may be disabled, uninstalled or failing to load.`,
     details: { unboundSessions: unbound.slice(0, 5), lastHeartbeatAt: inst.last_heartbeat_at ? lastHb : null },
   });
 }
