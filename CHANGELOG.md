@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.6.7 — 2026-12-01
+
 ### Added
 
 - Moving the monitor to a new domain. `DOMAIN` takes several comma-separated names, and Caddy serves and certifies each
