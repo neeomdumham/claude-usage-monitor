@@ -1,20 +1,131 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Allowance } from './Allowance.tsx';
 import { BurnChart, ShareBars, StackedBars, type Series } from './charts.tsx';
-import { Meter } from './Meter.tsx';
 import {
   accountColor, ago, call, compact, daysBetween, describeAudit, formatDateTime, formatDuration, isOutdated, isUnlabeled, pct, personColors, sessionRowKey, until, usd,
-  type AccountCard, type Analytics as A, type AuditEvent, type Flag, type Overview, type SessionsResponse,
+  type AdminAlert, type Analytics as A, type AuditEvent, type Flag, type Overview, type SessionsResponse,
 } from './lib.ts';
-import { Chips, EffortBadge, Kpi, Pill, Th } from './ui.tsx';
+import { Chips, EffortBadge, Kpi, Loading, Pill, Th } from './ui.tsx';
 
 export type Go = (route: string) => void;
 
 type SessionTab = 'recent' | 'xhigh' | 'cost' | 'outside';
 
-export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go, reload }: {
+type HomeUsageProps = {
   data: Overview; a: A; range: string; teamId: string; accountId: string;
-  onRange: (r: string) => void; onInvite: () => void; go: Go; reload: () => void;
+  go: Go;
+};
+
+export function Home({ data, a, teamId, accountId, alerts, alertCount, alertError, onInvite, usageLoading, go, reload }: {
+  data: Overview; a: A | null; teamId: string; accountId: string;
+  alerts: AdminAlert[]; alertCount: number | null; alertError: boolean;
+  onInvite: () => void; usageLoading: ReactNode; go: Go; reload: () => void;
 }) {
+  const critical = alerts.find((alert) => alert.severity === 'critical');
+  const team = data.teams.find((t) => String(t.id) === teamId)?.name
+    ?? (data.viewer.role === 'superadmin' ? 'All teams' : data.teams.length === 1 ? data.teams[0].name : 'All my teams');
+
+  return (
+    <div className="space-y-8 sm:space-y-10">
+      <section aria-labelledby="allowance-heading">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+          <div className="min-w-0">
+            <h1 id="allowance-heading" className="wrap-break-word text-2xl font-semibold tracking-[-0.02em]">Claude account allowance</h1>
+            <p className="mt-1 text-sm text-muted">{team}</p>
+          </div>
+          {critical && <a href="#/alerts" className="inline-flex min-h-8 items-center text-sm font-medium text-limit underline underline-offset-4">View critical alert</a>}
+        </div>
+        <Allowance key={accountId} data={data} accountId={accountId} />
+      </section>
+
+      {data.people.length === 0 && (
+        <section className="rounded-xl border border-rule bg-card p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="max-w-[60ch]">
+              <h2 className="text-xl font-semibold">No teammates enrolled yet</h2>
+              <p className="mt-1 text-sm text-muted">
+                Send an invite link to your first teammate. Once they start a Claude Code session, allowance gauges, sessions, effort levels and repository activity will appear here.
+              </p>
+            </div>
+            <button type="button" onClick={onInvite} className="whitespace-nowrap rounded-md bg-ink px-4 py-2 text-sm font-medium text-paper">
+              Invite teammate
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section aria-labelledby="follow-ups-heading">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-2">
+          <h2 id="follow-ups-heading" className="text-lg font-semibold">Alerts and follow-ups</h2>
+          {alertCount !== null && alertCount > 0 && <a href="#/alerts" className="min-h-8 content-center text-sm font-medium underline underline-offset-4">View alerts</a>}
+        </header>
+        <div className="min-h-12 py-3 text-sm">
+          {alertError ? <Loading label="Loading alerts…" error="Could not refresh alerts." retry={reload} /> : alertCount === null ? (
+            <p role="status" className="w-36 rounded bg-band text-muted motion-safe:animate-pulse"><span className="sr-only">Loading alerts…</span><span aria-hidden="true">&nbsp;</span></p>
+          ) : alertCount === 0 ? <p className="text-muted">No open alerts</p> : (
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <p className="font-semibold">{alertCount.toLocaleString()} open {alertCount === 1 ? 'alert' : 'alerts'}</p>
+              {critical && <p className="min-w-0 wrap-break-word text-muted">{critical.title}</p>}
+            </div>
+          )}
+        </div>
+        {a ? <FollowUps data={data} a={a} go={go} reload={reload} /> : usageLoading}
+      </section>
+
+      <RecentSessions data={data} teamId={teamId} />
+    </div>
+  );
+}
+
+function RecentSessions({ data, teamId }: { data: Overview; teamId: string }) {
+  const [sessions, setSessions] = useState<SessionsResponse['sessions'] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const tz = data.policy.data.displayTimezone;
+  useEffect(() => {
+    let active = true;
+    const team = teamId ? `&teamId=${encodeURIComponent(teamId)}` : '';
+    call<SessionsResponse>(`/api/dashboard/sessions?range=7d&sort=recent&limit=3${team}`).catch(() => null).then((r) => {
+      if (!active) return;
+      setFailed(r?.status !== 200 || !r.data);
+      if (r?.status === 200 && r.data) setSessions(r.data.sessions);
+    });
+    return () => { active = false; };
+  }, [data, teamId, attempt]);
+
+  return (
+    <section aria-labelledby="recent-sessions-heading">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-rule pb-2">
+        <div>
+          <h2 id="recent-sessions-heading" className="text-lg font-semibold">Recent sessions</h2>
+          <p className="text-xs text-muted">Last 7 days</p>
+        </div>
+        <a href="#/dashboard?view=usage&range=7d" onClick={() => window.scrollTo(0, 0)} className="min-h-8 content-center text-sm font-medium underline underline-offset-4">View sessions</a>
+      </header>
+      {failed ? <div className="py-3"><Loading label="Loading sessions…" error="Could not refresh recent sessions." retry={() => { setFailed(false); setAttempt((n) => n + 1); }} /></div>
+        : sessions === null ? (
+          <div role="status" className="divide-y divide-rule">
+            <span className="sr-only">Loading recent sessions…</span>
+            {[0, 1, 2].map((row) => <div key={row} className="py-4" aria-hidden="true"><div className="h-4 max-w-60 rounded bg-band motion-safe:animate-pulse" /></div>)}
+          </div>
+        ) : sessions.length === 0 ? <p className="py-4 text-sm text-muted">No sessions recorded in the last 7 days.</p> : (
+          <ul className="divide-y divide-rule text-sm" role="list">
+            {sessions.map((session) => (
+              <li key={sessionRowKey(session)} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,1.35fr)_5.5rem]">
+                {session.personId ? <a href={`#/people/${session.personId}`} className="min-w-0 wrap-break-word font-medium hover:underline">{session.personName}</a>
+                  : <span className="min-w-0 wrap-break-word font-medium">{session.personName}</span>}
+                <time dateTime={session.startedAt} className="text-xs text-muted">{formatDateTime(session.startedAt, tz)}</time>
+                <span className="min-w-0 truncate text-xs text-muted" title={session.repo ?? undefined}>{session.repo ?? 'No repository'}</span>
+                <span className="justify-self-end sm:justify-self-start"><EffortBadge effort={session.maxEffort} /></span>
+              </li>
+            ))}
+          </ul>
+        )}
+    </section>
+  );
+}
+
+export function HomeUsage({ data, a, range, teamId, accountId, go }: HomeUsageProps) {
   const tz = data.policy.data.displayTimezone;
   const color = personColors(a.people.map((p) => p.pid));
   const [recent, setRecent] = useState<AuditEvent[] | null>(null);
@@ -43,7 +154,7 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
       }
       setRecent(deduped);
     });
-  }, [data, a, teamQs]);
+  }, [data, teamQs]);
 
   useEffect(() => {
     const sort = sessionTab === 'cost' ? 'cost' : sessionTab === 'xhigh' ? 'effort' : 'recent';
@@ -52,22 +163,12 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
       .then((r) => { if (r.status === 200) setSessionsData(r.data); });
   }, [range, sessionTab, sessionQs, data]);
 
-  const shared = new Set<string>();
-  const open = a.flags.filter((f) => !f.review).filter((f) => {
-    const fp = f.key.match(/:shared-(.+)$/)?.[1];
-    if (!fp) return true;
-    if (shared.has(fp)) return false;
-    shared.add(fp);
-    return true;
-  });
-
   const live = data.installations.filter((d) => !d.revoked);
   const active = a.people.filter((p) => p.requests > 0).length;
   const total = a.people.reduce((s, p) => s + p.cost, 0);
   const totalSessions = a.people.reduce((s, p) => s + p.sessions, 0);
   const xhighEffort = a.efforts?.find((e) => e.effort === 'xhigh');
   const days = daysBetween(a.range.start, a.range.end, a.timezone);
-  const suggestions = suggest(data, a);
 
   const start = Date.parse(a.range.start) / 1000, end = Date.parse(a.range.end) / 1000;
   const line = (key: string, account: number | null) => a.burn.filter((x) => x.meterKey === key && x.accountId === account)
@@ -75,7 +176,6 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
   const series: Series[] = a.people.filter((p) => p.requests > 0).map((p) => ({
     id: String(p.pid), label: p.name, color: color(p.pid), values: days.map((d) => a.daily.find((x) => x.day === d && x.pid === p.pid)?.cost ?? 0),
   }));
-  const needs = open.length + suggestions.length;
   const rangeLabel = a.range.label ?? RANGE_NOTE[a.range.key] ?? 'Selected range';
   const burnMeterKey = range === 'five_hour' ? 'five_hour' : 'seven_day';
   // One line per account: accounts have separate allowances, so their readings never join into one series.
@@ -95,26 +195,7 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
   }, [sessionsData, sessionTab]);
 
   return (
-    <div className="space-y-10">
-      {data.people.length === 0 && (
-        <section className="rounded-xl border border-rule bg-card p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="max-w-[60ch]">
-              <h1 className="text-xl font-semibold">No teammates enrolled yet</h1>
-              <p className="mt-1 text-sm text-muted">
-                Send an invite link to your first teammate. Once they start a Claude Code session, allowance gauges, sessions, effort levels and repository activity will appear here.
-              </p>
-            </div>
-            <button type="button" onClick={onInvite} className="whitespace-nowrap rounded-md bg-ink px-4 py-2 text-sm font-medium text-paper">
-              Invite teammate
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Allowance per Claude account: click a window to align every metric and table below */}
-      <AccountStrip data={data} accountId={accountId} range={range} onRange={onRange} go={go} />
-
+    <>
       {/* Range-synced KPI strip */}
       <section aria-label="Window summary">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -223,35 +304,9 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
         </div>
       </section>
 
-      <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <section aria-labelledby="needs">
-          <header className="mb-4 flex items-baseline justify-between gap-3 border-b border-ink pb-2">
-            <h2 id="needs" className="text-lg font-semibold">Needs you</h2>
-            <p className="text-sm text-muted">{needs ? `${open.length} flag${open.length === 1 ? '' : 's'}, ${suggestions.length} setup step${suggestions.length === 1 ? '' : 's'}` : 'All clear'}</p>
-          </header>
-          {open.length ? (
-            <ol className="divide-y divide-rule">
-              {open.slice(0, 6).map((f) => <FlagItem key={f.key} f={f} go={go} reload={reload} compact />)}
-            </ol>
-          ) : <p className="py-2 text-sm text-muted">No flags cross your thresholds in this range.</p>}
-          {open.length > 6 && <button className="mt-2 text-sm text-muted underline hover:text-ink" onClick={() => go('/people')}>{open.length - 6} more on the People page</button>}
-          {suggestions.length > 0 && (
-            <ul className="mt-6 grid gap-2 sm:grid-cols-2">
-              {suggestions.map((s) => (
-                <li key={s.title}>
-                  <button onClick={() => go(s.route)} className="h-full w-full rounded-md border border-dashed border-rule px-3 py-2 text-left hover:border-ink">
-                    <p className="text-sm font-medium">{s.title}</p>
-                    <p className="text-xs text-muted">{s.detail}</p>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
         <section aria-labelledby="who" className="min-w-0">
           <header className="mb-4 flex items-baseline justify-between gap-3 border-b border-ink pb-2">
-            <h2 id="who" className="text-lg font-semibold">Who’s spending it</h2>
+            <h2 id="who" className="text-lg font-semibold">Estimated API cost by person</h2>
             <button className="text-sm text-muted hover:text-ink" onClick={() => go('/people')}>All people</button>
           </header>
           {total > 0 ? (
@@ -268,7 +323,6 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
             </>
           ) : <p className="text-sm text-muted">No measured work in this window yet.</p>}
         </section>
-      </div>
 
       <div className="grid gap-x-12 gap-y-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <section aria-labelledby="burn" className="min-w-0">
@@ -298,77 +352,53 @@ export function Home({ data, a, range, teamId, accountId, onRange, onInvite, go,
           ) : <p className="text-sm text-muted">Nothing yet.</p>}
         </section>
       </div>
-    </div>
+    </>
   );
 }
 
-/** One card per Claude account: its own weekly and 5h meters, owner team and each person's estimated share. */
-function AccountStrip({ data, accountId, range, onRange, go }: {
-  data: Overview; accountId: string; range: string; onRange: (r: string) => void; go: Go;
-}) {
-  const tz = data.policy.data.displayTimezone;
-  const cards = data.accounts.filter((c) => !accountId || String(c.id ?? 'none') === accountId);
-  const single = cards.length === 1;
-  const empty = (title: string, hero: boolean) => (
-    <div className="rounded-xl border border-rule bg-card p-5">
-      <h3 className={hero ? 'text-base font-semibold' : 'text-sm font-semibold'}>{title}</h3>
-      <p className="mt-2 text-sm text-muted">No reading yet. It arrives with the next Claude Code response on this account{data.viewer.role === 'superadmin' ? ', or enter one in Settings' : ''}.</p>
-    </div>
-  );
-  if (!cards.length) {
-    return (
-      <section aria-label="Allowance" className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        {empty('This week, all models', true)}{empty('Current 5h window', false)}
-      </section>
-    );
-  }
-  return (
-    <section aria-label="Allowance by Claude account" className="space-y-8">
-      {cards.map((card) => {
-        const week = data.meters.find((m) => m.accountId === card.id && m.meterKey === 'seven_day');
-        const five = data.meters.find((m) => m.meterKey === 'five_hour' && m.accountId === card.id);
-        // A lone pre-detection bucket looks exactly like the old single-seat view: no account header.
-        const header = !(single && card.id === null && data.accounts.length === 1);
-        return (
-          <div key={card.id ?? 'none'}>
-            {header && (
-              <header className="mb-3 flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-semibold">{card.label}</h2>
-                <Pill tone="neutral">{card.teamName ?? (card.id === null ? 'Not yet linked to an account' : 'Shared')}</Pill>
-                {isUnlabeled(card.label) && <button type="button" className="text-xs font-medium underline hover:text-ink" onClick={() => go('/accounts')}>Name it</button>}
-              </header>
-            )}
-            <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-              {week ? <Meter m={week} tz={tz} hero={single} selected={range === 'window'} onSelect={() => onRange('window')} /> : empty('This week, all models', single)}
-              {five ? <Meter m={five} tz={tz} selected={range === 'five_hour'} onSelect={() => onRange('five_hour')} /> : empty('Current 5h window', false)}
-            </div>
-            <Estimates card={card} go={go} />
-          </div>
-        );
-      })}
-    </section>
-  );
-}
+function FollowUps({ data, a, go, reload }: Pick<HomeUsageProps, 'data' | 'a' | 'go'> & { reload: () => void }) {
+  const shared = new Set<string>();
+  const open = a.flags.filter((f) => !f.review).filter((f) => {
+    const fp = f.key.match(/:shared-(.+)$/)?.[1];
+    if (!fp) return true;
+    if (shared.has(fp)) return false;
+    shared.add(fp);
+    return true;
+  });
 
-function Estimates({ card, go }: { card: AccountCard; go: Go }) {
-  if (!card.people.length && !card.otherTeams) return null;
-  const pts = (n: number | null) => (n === null ? null : `≈${n < 1 && n > 0 ? '<1' : Math.round(n)} pts`);
+  const tasks = suggest(data, a);
+
   return (
-    <div className="mt-3">
-      <ul aria-label={`Estimated points per person on ${card.label}`} className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm">
-        {card.people.map((p) => (
-          <li key={p.personId ?? p.name}>
-            {p.personId ? <button type="button" className="font-medium hover:underline" onClick={() => go(`/people/${p.personId}`)}>{p.name}</button> : <span className="font-medium">{p.name}</span>}
-            <span className="ml-1.5 tabular-nums text-muted">
-              {[p.ptsWeek !== null && `${pts(p.ptsWeek)} this week`, p.pts5h !== null && `${pts(p.pts5h)} in 5h`].filter(Boolean).join(', ')}
-            </span>
-          </li>
-        ))}
-        {card.otherTeams && (
-          <li className="text-muted">Other teams <span className="tabular-nums">{pts(card.otherTeams.ptsWeek)} this week</span></li>
-        )}
-      </ul>
-      <p className="mt-1 text-xs text-muted">Estimate: each person’s share of this account’s API-price work in the window, times its meter. Anthropic reports one total per account, not per person.</p>
+    <div className="divide-y divide-rule border-t border-rule">
+      <details>
+        <summary className="min-h-11 cursor-pointer content-center text-sm font-medium hover:underline">
+          Usage flags <span className="ml-1.5 font-normal text-muted">{open.length}</span>
+        </summary>
+        <p className="mb-1 text-xs text-muted">Last 7 days</p>
+        {open.length ? (
+          <ol className="divide-y divide-rule">
+            {open.slice(0, 6).map((f) => <FlagItem key={f.key} f={f} go={go} reload={reload} compact />)}
+          </ol>
+        ) : <p className="pb-3 text-sm text-muted">No flags cross your thresholds in this range.</p>}
+        {open.length > 6 && <a href="#/people" className="mb-3 inline-flex min-h-8 items-center text-sm underline">View flags by person</a>}
+      </details>
+      {tasks.length > 0 && (
+        <details>
+          <summary className="min-h-11 cursor-pointer content-center text-sm font-medium hover:underline">
+            Setup tasks <span className="ml-1.5 font-normal text-muted">{tasks.length}</span>
+          </summary>
+          <ul className="divide-y divide-rule">
+            {tasks.map((task) => (
+              <li key={task.title}>
+                <a href={`#${task.route}`} className="block py-2.5 text-sm">
+                  <span className="font-medium underline underline-offset-4">{task.title}</span>
+                  <span className="mt-0.5 block text-xs text-muted">{task.detail}</span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </div>
   );
 }

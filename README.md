@@ -115,7 +115,7 @@ block reason below.
 ## Dashboard
 
 The range picker (Current 5h, This week, 7 days, or 30 days) scopes every page:
-- **Overview:** clickable Weekly and Current 5-hour allowance meters synced to the KPIs, persistent admin alert banner, who's spending it, weekly burn pace, and Recent & High-Effort Sessions (with `xhigh`/`high`/`medium` effort and session duration).
+- **Overview:** one row per Claude account with 5-hour and weekly allowance, reset times, and the accounts needing attention first. Expand a row for its full meters and estimated contributions. Review open alerts and recent sessions from the landing page, or open **Usage details** for the session ledger, API-price estimates, and allowance trends.
 - **Teams & Admins:** create teams, assign superadmins and team leads, and filter the workspace by team. Superadmins see all teams and manage Settings; Team Leads see the 5h/weekly meters of the Claude accounts their teams own or use (other teams' people only as one total) and strictly their own team's people, sessions, repos, Git commits, flags, and invites. **Claude accounts** lists each account, its owner team and devices; a team's detail page adds existing people to it, and leads add people nobody has put in a team yet.
 - **People** and **Devices:** invite modal, unified sortable table with preset views (Overview / Risk / Output), portaled row actions, and 3-tab range-aware person profiles (Overview, Sessions & effort, Work & Git).
   Set `SADMIN_ALLOWED_DANGEROUS_ACTION=true` in the server's `.env` and recreate the app with `docker compose up -d app`

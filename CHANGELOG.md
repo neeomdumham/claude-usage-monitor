@@ -4,6 +4,19 @@
 
 _Nothing yet._
 
+## 0.6.13 — 2026-12-02
+
+### Changed
+
+- The dashboard opens with one row per Claude account, showing 5-hour and weekly usage, reset times, and the accounts needing attention first. Expand a row for reading details and estimated contributions.
+- The landing page shows open alerts, follow-ups, and the three latest sessions from the last seven days. Open **Usage details** for the session ledger and charts.
+- **Configuration:** `DASHBOARD_REPO_SUBSTRING` is now opt-in. Set it explicitly on the server before upgrading if you rely on repository filtering in dashboard views and totals.
+
+### Fixed
+
+- Account allowance and navigation load as soon as the overview is ready, while alerts and sessions load independently.
+- The dashboard shows the full open-alert count, including when there are more alerts than the list can display.
+
 ## 0.6.12 — 2026-12-02
 
 ### Added

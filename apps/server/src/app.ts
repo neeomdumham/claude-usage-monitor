@@ -551,7 +551,7 @@ export function createApp({
     const window = c.req.query('window') ?? 'seven_day';
     const live = meters.filter((m) => m.meterKey === window && !m.expired);
     let ranking = null; // null = window boundary unknown
-    if (live.length && WINDOW_SECONDS[window]) {
+    if (c.req.query('includeRanking') !== 'false' && live.length && WINDOW_SECONDS[window]) {
       // Several accounts reset at different times: rank over the span covering all their current windows.
       const start = new Date((Math.min(...live.map((m) => m.resetsAt)) - WINDOW_SECONDS[window]) * 1000);
       const end = new Date(Math.max(...live.map((m) => m.resetsAt)) * 1000);
@@ -633,6 +633,7 @@ export function createApp({
 
     return c.json({
       viewer, teams, policy, meters, accounts, window, ranking, installations, people,
+      pluginRepositoryUrl: pluginConfig.repositoryUrl,
       latestPluginVersion: await expectedPluginVersion(sql),
       canDeleteSessions: allowDangerousActions && viewer.role === 'superadmin',
     });

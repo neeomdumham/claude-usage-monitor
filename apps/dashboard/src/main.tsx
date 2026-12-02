@@ -13,7 +13,7 @@ async function load() {
     if (res.status !== 200 || !res.data?.repositoryUrl) throw new Error('Plugin configuration unavailable');
     root.render(
       <PluginRepositoryContext.Provider value={res.data.repositoryUrl}>
-        {window.location.pathname === '/join' ? <Join /> : <App />}
+        <Join />
       </PluginRepositoryContext.Provider>,
     );
   } catch {
@@ -26,4 +26,5 @@ async function load() {
   }
 }
 
-void load();
+if (window.location.pathname === '/join') void load();
+else root.render(<App />);

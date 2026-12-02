@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 const PASSWORD = process.env.OWNER_PASSWORD ?? 'demo';
 const ROUTES: [string, string | RegExp][] = [
-  ['dashboard', 'Needs you'], ['people', 'People'], ['people/1', 'Rafi Ahmed'], ['devices', 'Devices'],
+  ['dashboard', 'Claude account allowance'], ['dashboard?view=usage', 'Usage details'], ['people', 'People'], ['people/1', 'Rafi Ahmed'], ['devices', 'Devices'],
   ['teams', 'Teams & Admins'], ['teams/1', /^Backend$/], ['accounts', 'Claude accounts'],
   ['repositories', 'Repositories'], ['activity', 'When the team works'], ['git', 'Git output'],
   ['models', 'Models & cost'], ['content', 'Captured content'], ['alerts', /^Alerts$/], ['audit', 'Audit log'], ['settings', 'Settings'],
@@ -32,7 +32,33 @@ test('sign-in: a wrong password is refused, the right one opens the dashboard', 
   await expect(page.getByText('That password is wrong')).toBeVisible();
   await page.getByLabel('Owner password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Claude account allowance' })).toBeVisible();
+});
+
+test('dashboard refresh shows allowance while sessions and alerts load independently', async ({ page }) => {
+  await signIn(page);
+  await open(page, 'dashboard', 'Claude account allowance');
+  const sessions = Promise.withResolvers<void>();
+  const alerts = Promise.withResolvers<void>();
+  await page.route('**/api/dashboard/sessions?*', async (route) => { await sessions.promise; await route.continue(); });
+  await page.route('**/api/dashboard/alerts', async (route) => { await alerts.promise; await route.continue(); });
+  const api: string[] = [];
+  page.on('request', (request) => { api.push(new URL(request.url()).pathname); });
+  try {
+    await page.reload();
+    await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+    const allowance = page.getByRole('region', { name: 'Claude account allowance' });
+    await expect(allowance.getByRole('heading', { name: 'Backend seat' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Loading recent sessions…' })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Loading alerts…' })).toBeVisible();
+    expect(api).not.toContain('/api/plugin-config');
+    expect(api).not.toContain('/api/dashboard/audit');
+    sessions.resolve();
+    await expect(page.getByRole('region', { name: 'Recent sessions' }).getByRole('listitem')).toHaveCount(3);
+  } finally {
+    sessions.resolve();
+    alerts.resolve();
+  }
 });
 
 test('a superadmin can link and unlink their People record', async ({ page }) => {
@@ -52,6 +78,58 @@ test('a superadmin can link and unlink their People record', async ({ page }) =>
   await person.selectOption('');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await expect(page.getByText('Linked to Rafi Ahmed')).toHaveCount(0);
+});
+
+test('dashboard ranks current allowance risks first and shows the authoritative alert count', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/dashboard/overview?*', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    const byName = Object.fromEntries(overview.accounts.map((a: { id: number; label: string }) => [a.label, a.id]));
+    const now = Date.now() / 1000;
+    for (const reading of overview.meters) {
+      const week = reading.meterKey === 'seven_day';
+      reading.resetsAt = now + (week ? 3 * 86400 : 7200);
+      reading.expired = false;
+      reading.stale = false;
+      reading.usedPercentage = 15;
+      if (reading.accountId === byName['Shared research seat'] && week) reading.usedPercentage = 100;
+      if (reading.accountId === byName['Backend seat'] && week) {
+        reading.stale = true;
+        reading.usedPercentage = 96;
+      }
+      if (reading.accountId === byName['Unlabeled account 2'] && !week) {
+        reading.resetsAt = now - 90;
+        reading.expired = true;
+      }
+    }
+    await route.fulfill({ response, json: overview });
+  });
+  await page.route('**/api/dashboard/alerts', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), unacknowledgedCount: 125 } });
+  });
+  await open(page, 'dashboard', 'Claude account allowance');
+  const allowance = page.getByRole('region', { name: 'Claude account allowance' });
+  const worst = allowance.getByRole('listitem').first();
+  await expect(worst).toContainText('Shared research seat');
+  await expect(worst).toContainText('Limit reached');
+  await expect(worst.locator('time')).toHaveCount(2);
+  await expect(allowance.getByText('Awaiting a new reading')).toBeVisible();
+  const stale = allowance.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Backend seat' }) });
+  await expect(stale).toContainText('Last read');
+  await expect(stale).not.toContainText('Projected to run out');
+  await expect(page.getByText('125 open alerts')).toBeVisible();
+});
+
+test('a failed recent sessions request has a working retry', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/dashboard/sessions?*', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await open(page, 'dashboard', 'Claude account allowance');
+  const preview = page.getByRole('region', { name: 'Recent sessions' });
+  await expect(preview.getByRole('alert')).toHaveText('Could not refresh recent sessions.');
+  await preview.getByRole('button', { name: 'Try again' }).click();
+  await expect(preview.getByRole('listitem')).toHaveCount(3);
 });
 
 for (const scheme of ['light', 'dark'] as const) {
@@ -80,22 +158,33 @@ for (const scheme of ['light', 'dark'] as const) {
   }
 }
 
-test('accounts: one card per account, the account filter survives a reload, a lead sees only their accounts and claims an unassigned person', async ({ page }) => {
+test('accounts: all scoped accounts stay visible, a deep link opens its row, and a lead only sees permitted accounts', async ({ page }) => {
   await signIn(page);
-  await page.goto('/#/dashboard');
-  const strip = page.getByRole('region', { name: 'Allowance by Claude account' });
+  const { accounts } = await (await page.request.get('/api/dashboard/overview?includeRanking=false')).json();
+  const id = accounts.find((a: { label: string; id: number }) => a.label === 'Shared research seat').id;
+  await page.goto(`/#/dashboard?account=${id}`);
+  const strip = page.getByRole('region', { name: 'Claude account allowance' });
   for (const name of ['Backend seat', 'Unlabeled account 2', 'Shared research seat']) await expect(strip.getByRole('heading', { name })).toBeVisible();
-  await page.getByLabel('Filter allowance by Claude account').selectOption({ label: 'Shared research seat' });
-  await expect(strip.getByRole('heading', { name: 'Backend seat' })).toHaveCount(0);
+  const details = strip.getByRole('button', { name: 'Hide allowance details for Shared research seat' });
+  await expect(details).toHaveAttribute('aria-expanded', 'true');
+  await expect(details).toBeFocused();
   await page.reload();
-  await expect(strip.getByRole('heading', { name: 'Shared research seat' })).toBeVisible();
-  await expect(strip.getByRole('heading', { name: 'Backend seat' })).toHaveCount(0);
+  await expect(details).toBeVisible();
+  await expect(strip.getByRole('heading', { name: 'Backend seat' })).toBeVisible();
+  await page.getByRole('link', { name: 'View sessions', exact: true }).click();
+  await expect(page).toHaveURL(/view=usage.*account=/);
+  await expect(page.getByRole('radio', { name: 'Last 7 days' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByLabel('Filter allowance by Claude account')).toHaveValue(String(id));
+  await page.getByRole('link', { name: 'Back to account allowance' }).click();
+  await expect(details).toBeVisible();
 
   // Backend's lead: Backend's own account and the shared one its devices use; never Frontend-only account.
   expect((await page.request.post('/api/auth/login', { data: { email: 'shamim@northwind.dev', password: 'demo-lead' } })).ok()).toBe(true);
   await page.goto('/#/dashboard?account=');
+  await page.reload();
   await expect(strip.getByRole('heading', { name: 'Backend seat' })).toBeVisible();
   await expect(strip.getByRole('heading', { name: 'Unlabeled account 2' })).toHaveCount(0);
+  await strip.getByRole('button', { name: 'View allowance details for Shared research seat' }).click();
   await expect(strip.getByText(/Other teams/).first()).toBeVisible();
   await open(page, 'people', 'People');
   await page.getByRole('button', { name: /^Add to Backend\s*, Farhan Ali$/ }).click();
@@ -121,12 +210,13 @@ test('the Add members and Add account dialogs pass the accessibility check', asy
 
 test('range picker and global search', async ({ page }) => {
   await signIn(page);
-  await open(page, 'dashboard', 'Needs you');
+  await open(page, 'dashboard?view=usage', 'Usage details');
   const range = page.getByRole('radiogroup', { name: 'Date range' });
   const refetch = page.waitForResponse((r) => r.url().includes('/api/dashboard/analytics?range=30d'));
   await range.getByRole('radio', { name: 'Last 30 days' }).click();
   await refetch;
   await expect(range.getByRole('radio', { name: 'Last 30 days' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page).toHaveURL(/range=30d/);
 
   await page.getByLabel('Search people, devices, repositories').fill('tanvir');
   await page.getByRole('button', { name: /Tanvir Hossain\s*Person/ }).dispatchEvent('mousedown');
@@ -192,9 +282,12 @@ test('devices: rename, remove and restore', async ({ page }) => {
 
 test('flags: marking one reviewed takes it off the list', async ({ page }) => {
   await signIn(page);
-  await open(page, 'dashboard', 'Needs you');
-  const list = page.locator('section[aria-labelledby="needs"] ol > li');
+  await open(page, 'dashboard', 'Claude account allowance');
+  const followUps = page.getByRole('region', { name: 'Alerts and follow-ups' });
+  await followUps.getByText(/^Usage flags/).click();
+  const list = followUps.locator('ol > li');
   const first = list.first();
+  await expect(first).toBeVisible();
   const title = (await first.locator('p').first().textContent())!;
   await first.getByRole('button', { name: 'Mark reviewed' }).click();
   await page.getByLabel('Review note').fill('talked to them');
@@ -259,7 +352,7 @@ test('content capture: a switch saves a revision; captured content filters by ki
 
 test('sign out returns to the sign-in page and locks the API', async ({ page }) => {
   await signIn(page);
-  await open(page, 'dashboard', 'Needs you');
+  await open(page, 'dashboard', 'Claude account allowance');
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByLabel('Owner password')).toBeVisible();
   expect((await page.request.get('/api/dashboard/overview')).status()).toBe(401);
@@ -267,11 +360,13 @@ test('sign out returns to the sign-in page and locks the API', async ({ page }) 
 
 test('milestone 4: 5h window switch, high-effort sessions, alert banner, teams page, and team lead RBAC', async ({ page }) => {
   await signIn(page);
-  await open(page, 'dashboard', 'Needs you');
+  await open(page, 'dashboard', 'Claude account allowance');
 
   // Persistent alert banner is visible on load and can be acknowledged.
   const banner = page.getByRole('region', { name: 'Active admin alerts' });
-  await expect(banner).toBeVisible();
+  await expect(banner).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Alerts and follow-ups' })).toContainText('Blocked Tanvir Hossain');
+  await page.getByRole('link', { name: 'View sessions', exact: true }).click();
   await expect(banner).toContainText('Blocked Tanvir Hossain');
 
   // Switch between weekly and Current 5h window via the range picker.
@@ -300,7 +395,7 @@ test('milestone 4: 5h window switch, high-effort sessions, alert banner, teams p
   await page.getByLabel('Email').fill('shamim@northwind.dev');
   await page.getByLabel('Owner password').fill('demo-lead');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Needs you' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Claude account allowance' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Teams & Admins' })).toHaveCount(0);
   await open(page, 'people', 'People');

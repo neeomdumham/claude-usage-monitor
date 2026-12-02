@@ -403,7 +403,7 @@ export function TeamDetail({ id, data, go, reload }: { id: number; data: Overvie
 
   const load = useCallback(async () => {
     const [v, a] = await Promise.all([
-      call<Overview>(`/api/dashboard/overview?teamId=${id}`),
+      call<Overview>(`/api/dashboard/overview?teamId=${id}&includeRanking=false`),
       call<{ accounts: AccountRow[] }>('/api/dashboard/accounts'),
     ]);
     setFailed(v.status !== 200);

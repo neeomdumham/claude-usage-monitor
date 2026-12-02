@@ -4,7 +4,7 @@ import { AlertsPage } from './Alerts.tsx';
 import { AuditPage, DevicesPage, ModelsPage, PeoplePage } from './Admin.tsx';
 import { Activity, Git, Repositories } from './Analytics.tsx';
 import { CaptureSettings, ContentPage, RecentCommits } from './Content.tsx';
-import { FlagItem, Home } from './Home.tsx';
+import { FlagItem, Home, HomeUsage } from './Home.tsx';
 import {
   pluginMigrateCommand, PluginRepositoryContext, PLUGIN_UPDATE_CMD,
   ago, call, inviteLink, isOutdated, lastSeen, personColors, personStatus, until,
@@ -14,7 +14,7 @@ import { Meter } from './Meter.tsx';
 import { Copy, GitEmails, InviteModal, PersonName, type Invite } from './People.tsx';
 import { Profile } from './Profile.tsx';
 import { TeamDetail, TeamsPage } from './Teams.tsx';
-import { AlertBanner, Avatar, Card, PageHead, Pill } from './ui.tsx';
+import { AlertBanner, Avatar, Card, Loading, PageHead, Pill } from './ui.tsx';
 
 const RANGES: [string, string][] = [
   ['five_hour', 'Current 5h'],
@@ -66,47 +66,88 @@ function readRoute() {
 }
 
 export function App() {
-  const [data, setData] = useState<Overview | null>(null);
-  const [an, setAn] = useState<AData | null>(null);
-  const [alerts, setAlerts] = useState<AdminAlert[]>([]);
+  const [overview, setOverview] = useState<{ teamId: string; data: Overview; at: number } | null>(null);
+  const [analytics, setAnalytics] = useState<{ scope: string; data: AData } | null>(null);
+  const [alertList, setAlertList] = useState<{ teamId: string; alerts: AdminAlert[]; unacknowledgedCount: number } | null>(null);
+  const [alertsError, setAlertsError] = useState<string | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [authed, setAuthed] = useState<boolean | null>(null);
-  const [range, setRange] = useState('window');
+  const loadId = useRef(0);
+  const currentLoad = useRef<(() => Promise<void>) | null>(null);
+  const [route, setRoute] = useState(readRoute);
+  const path = route.path;
+  const section = '/' + path.split('/')[1];
+  const dashboardSection = section === '/dashboard' || section === '/';
+  const dashboardUsage = dashboardSection && route.query.view === 'usage';
+  const dashboardHome = dashboardSection && !dashboardUsage;
+  const [range, setRange] = useState(() => dashboardUsage && RANGES.some(([key]) => key === route.query.range) ? route.query.range : 'window');
   // Team and account filters live in the URL (#/people?team=2&account=5): a reload or a shared link keeps the view.
   const [scope, setScope] = useState(() => { const q = readRoute().query; return { team: q.team ?? '', account: q.account ?? '' }; });
   const teamId = scope.team, accountId = scope.account;
+  const analyticsRange = dashboardHome ? '7d' : range;
+  const analyticsAccountId = dashboardHome ? '' : accountId;
+  const analyticsScope = JSON.stringify([teamId, analyticsAccountId, dashboardHome]);
+  const activeOverview = overview?.teamId === teamId ? overview : null;
+  const an = analytics?.scope === analyticsScope ? analytics.data : null;
+  const activeAlerts = alertList?.teamId === teamId ? alertList : null;
+  const alerts = activeAlerts?.alerts ?? [];
+  const alertCount = activeAlerts?.unacknowledgedCount ?? null;
   const setTeamId = useCallback((team: string) => setScope({ team, account: '' }), []); // accounts differ per team
   const setAccountId = (account: string) => setScope((s) => ({ ...s, account }));
-  const [route, setRoute] = useState(readRoute);
-  const [loadedAt, setLoadedAt] = useState(Date.now());
   const [navOpen, setNavOpen] = useState(false);
   const [quickInviteOpen, setQuickInviteOpen] = useState(false);
   const [quickInvite, setQuickInvite] = useState<Invite | null>(null);
   const [, tick] = useState(0);
   const go = useCallback((r: string) => { window.location.hash = r; setNavOpen(false); window.scrollTo(0, 0); }, []);
 
-  const load = useCallback(async () => {
+  const clearSession = useCallback(() => {
+    loadId.current++;
+    setAuthed(false);
+    setOverview(null);
+    setAnalytics(null);
+    setAlertList(null);
+    setAlertsError(null);
+    setQuickInviteOpen(false);
+    setQuickInvite(null);
+    setNavOpen(false);
+  }, []);
+
+  const fetchDashboard = useCallback(async () => {
+    const id = ++loadId.current;
+    setOverviewError(null);
+    setAnalyticsError(null);
     const tq = teamId ? `&teamId=${encodeURIComponent(teamId)}` : '';
     const tqFirst = teamId ? `?teamId=${encodeURIComponent(teamId)}` : '';
-    const aq = accountId ? `&accountId=${encodeURIComponent(accountId)}` : ''; // which account's window and burn line
-    const res = await Promise.all([
-      call<Overview>(`/api/dashboard/overview${tqFirst}`),
-      call<AData>(`/api/dashboard/analytics?range=${encodeURIComponent(range)}${tq}${aq}`),
-      call<{ alerts: AdminAlert[] }>(`/api/dashboard/alerts${tqFirst}`),
-    ]).catch(() => null);
-    if (!res) return;
-    const [o, x, al] = res;
-    if (o.status === 401) return setAuthed(false);
-    setAuthed(true);
-    setData(o.data);
-    setAn(x.data);
-    setAlerts(al.status === 200 ? (al.data?.alerts ?? []) : []);
-    setLoadedAt(Date.now());
-  }, [range, teamId, accountId]);
+    const aq = analyticsAccountId ? `&accountId=${encodeURIComponent(analyticsAccountId)}` : ''; // which account's window and burn line
+    await Promise.all([
+      call<Overview>(`/api/dashboard/overview?includeRanking=false${tq}`).catch(() => null).then((r) => {
+        if (id !== loadId.current) return;
+        if (r?.status === 401) return clearSession();
+        if (r?.status !== 200 || !r.data) return setOverviewError(teamId);
+        setOverview({ teamId, data: r.data, at: Date.now() });
+        setAuthed(true);
+      }),
+      call<AData>(`/api/dashboard/analytics?range=${encodeURIComponent(analyticsRange)}${tq}${aq}`).catch(() => null).then((r) => {
+        if (id !== loadId.current) return;
+        if (r?.status !== 200 || !r.data) return setAnalyticsError(analyticsScope);
+        setAnalytics({ scope: analyticsScope, data: r.data });
+      }),
+      call<{ alerts: AdminAlert[]; unacknowledgedCount: number }>(`/api/dashboard/alerts${tqFirst}`).catch(() => null).then((r) => {
+        if (id !== loadId.current) return;
+        if (r?.status !== 200 || !r.data) return setAlertsError(teamId);
+        setAlertsError(null);
+        setAlertList({ teamId, ...r.data });
+      }),
+    ]);
+  }, [analyticsRange, teamId, analyticsAccountId, analyticsScope, clearSession]);
+  const load = useCallback(() => currentLoad.current?.(), []);
 
   useEffect(() => {
     const onHash = () => {
       const r = readRoute();
       setRoute(r);
+      if (r.query.view === 'usage' && RANGES.some(([key]) => key === r.query.range)) setRange(r.query.range);
       // A link that carries a filter adopts it; plain in-app links keep the current one.
       if (r.query.team !== undefined || r.query.account !== undefined) setScope({ team: r.query.team ?? '', account: r.query.account ?? '' });
     };
@@ -117,29 +158,35 @@ export function App() {
     const q = new URLSearchParams(route.query);
     if (scope.team) q.set('team', scope.team); else q.delete('team');
     if (scope.account) q.set('account', scope.account); else q.delete('account');
+    if (dashboardUsage) q.set('range', range);
     const qs = q.toString();
     const next = `#${route.path}${qs ? `?${qs}` : ''}`;
     if (next !== window.location.hash) history.replaceState(null, '', next);
-  }, [route, scope]);
+  }, [route, scope, dashboardUsage, range]);
   useEffect(() => {
-    load();
-    const poll = setInterval(load, 60_000);
+    currentLoad.current = fetchDashboard;
+    fetchDashboard();
+    const poll = setInterval(fetchDashboard, 60_000);
     const clock = setInterval(() => tick((n) => n + 1), 30_000);
-    return () => { clearInterval(poll); clearInterval(clock); };
-  }, [load]);
+    return () => {
+      currentLoad.current = null;
+      loadId.current++;
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [fetchDashboard]);
 
   if (authed === false) return <Login onDone={load} />;
-  if (!data || !an) return <p className="px-8 py-16 text-muted">Loading…</p>;
+  if (!activeOverview) return <div className="px-8 py-16"><Loading label="Loading dashboard…" error={overviewError === teamId ? 'Could not load the dashboard.' : undefined} retry={load} /></div>;
 
+  const { data, at } = activeOverview;
   const viewer = data.viewer;
   const isSuper = viewer.role === 'superadmin';
   const canSeeContent = isSuper || data.policy.data.leadsCanViewContent;
   const tz = data.policy.data.displayTimezone;
-  // Never trap empty workspaces on /people: every route renders honestly.
-  const path = route.path;
-  const section = '/' + path.split('/')[1];
-  const usesRange = ['/dashboard', '/people', '/repositories', '/activity', '/git', '/models'].includes(section);
-  const openFlags = an.flags.filter((f) => !f.review).length;
+  const usesRange = dashboardUsage || ['/people', '/repositories', '/activity', '/git', '/models'].includes(section);
+  const openFlags = an?.flags.filter((f) => !f.review).length ?? 0;
+  const usageLoading = <Loading label="Loading usage…" error={analyticsError === analyticsScope ? 'Could not load usage.' : undefined} retry={load} />;
 
   const visibleNav = NAV.map((g) => ({
     ...g,
@@ -160,37 +207,43 @@ export function App() {
 
   const page = (() => {
     const personMatch = path.match(/^\/people\/(\d+)$/);
-    if (personMatch) return <PersonPage id={Number(personMatch[1])} data={data} a={an} range={range} go={go} reload={load} />;
+    if (personMatch) return an ? <PersonPage id={Number(personMatch[1])} data={data} a={an} range={range} go={go} reload={load} /> : usageLoading;
     const teamMatch = path.match(/^\/teams\/(\d+)$/);
     if (teamMatch && isSuper) return <TeamDetail id={Number(teamMatch[1])} data={data} go={go} reload={load} />;
     switch (section) {
-      case '/people': return <PeoplePage data={data} a={an} teamId={teamId} go={go} reload={load} />;
+      case '/people': return an ? <PeoplePage data={data} a={an} teamId={teamId} go={go} reload={load} /> : usageLoading;
       case '/devices': return <DevicesPage data={data} go={go} reload={load} />;
       case '/accounts': return <AccountsPage data={data} go={go} reload={load} />;
       case '/teams': return <TeamsPage data={data} go={go} onSelectTeam={setTeamId} reload={load} />;
-      case '/repositories': return <Repositories a={an} />;
-      case '/activity': return <Activity a={an} teamId={teamId} people={data.people} go={go} />;
-      case '/git': return (
+      case '/repositories': return an ? <Repositories a={an} /> : usageLoading;
+      case '/activity': return an ? <Activity a={an} teamId={teamId} people={data.people} go={go} /> : usageLoading;
+      case '/git': return an ? (
         <div className="space-y-10">
           <Git a={an} team={data.people} isSuper={isSuper} go={go} onChange={load} />
           <RecentCommits tz={data.policy.data.displayTimezone} range={range} teamId={teamId} people={data.people} />
         </div>
-      );
+      ) : usageLoading;
       case '/content': return canSeeContent
         ? <ContentPage data={data} teamId={teamId} initial={route.query} />
         : <Card title="Captured content"><p className="text-sm text-muted">Captured content is restricted to superadmins. A superadmin can enable team lead access on the Teams & Admins page.</p></Card>;
-      case '/models': return <ModelsPage a={an} />;
-      case '/alerts': return <AlertsPage teamId={teamId} openCount={alerts.length} onAck={ackAlert} onInspect={inspectAlert} />;
+      case '/models': return an ? <ModelsPage a={an} /> : usageLoading;
+      case '/alerts': return <AlertsPage teamId={teamId} openCount={alertCount ?? 0} onAck={ackAlert} onInspect={inspectAlert} />;
       case '/audit': return <AuditPage data={data} teamId={teamId} initial={route.query} />;
       case '/settings': return isSuper
         ? <SettingsPage data={data} onDone={load} />
         : <Card title="Settings"><p className="text-sm text-muted">Global settings are managed by superadmins.</p></Card>;
-      default: return (
+      default: return dashboardUsage ? (
+        <div className="space-y-6">
+          <a href="#/dashboard" onClick={() => window.scrollTo(0, 0)} className="inline-flex min-h-8 items-center text-sm underline underline-offset-4">Back to account allowance</a>
+          <PageHead title="Usage details" sub="Sessions and API-price estimates cover your team selection. The Claude account selector sets the allowance window and chart." />
+          {an ? <HomeUsage data={data} a={an} range={range} teamId={teamId} accountId={accountId} go={go} /> : usageLoading}
+        </div>
+      ) : (
         <Home
-          data={data} a={an} range={range} teamId={teamId} accountId={accountId}
-          onRange={setRange}
+          data={data} a={an} teamId={teamId} accountId={accountId}
+          alerts={alerts} alertCount={alertCount} alertError={alertsError === teamId}
           onInvite={() => { setQuickInvite(null); setQuickInviteOpen(true); }}
-          go={go} reload={load}
+          go={go} reload={load} usageLoading={usageLoading}
         />
       );
     }
@@ -227,9 +280,9 @@ export function App() {
                           {item.href === '/dashboard' && openFlags > 0 && (
                             <span className="rounded-full bg-ahead px-1.5 text-xs font-medium text-paper">{openFlags}</span>
                           )}
-                          {item.href === '/alerts' && alerts.length > 0 && (
+                          {item.href === '/alerts' && alertCount !== null && alertCount > 0 && (
                             <span className={`rounded-full px-1.5 text-xs font-medium text-paper ${alerts.some((x) => x.severity === 'critical') ? 'bg-limit' : 'bg-ahead'}`}>
-                              {alerts.length}
+                              {alertCount}
                             </span>
                           )}
                         </a>
@@ -243,8 +296,8 @@ export function App() {
           <div className="mt-4 border-t border-white/10 px-2 pt-3 text-xs text-[var(--nav-muted)]">
             <p className="font-medium text-[var(--nav-ink)]">{viewer.name}</p>
             <p>{isSuper ? 'Superadmin' : 'Team lead'} · {tz.replace('_', ' ')}</p>
-            <p className="mt-0.5">Updated {ago(new Date(loadedAt).toISOString())}</p>
-            <button type="button" className="mt-1.5 hover:text-white" onClick={async () => { await call('/api/auth/logout', 'POST'); setTeamId(''); window.location.hash = '/dashboard'; setAuthed(false); }}>Sign out</button>
+            <p className="mt-0.5">Updated {ago(new Date(at).toISOString())}</p>
+            <button type="button" className="mt-1.5 hover:text-white" onClick={async () => { await call('/api/auth/logout', 'POST'); setTeamId(''); window.location.hash = '/dashboard'; clearSession(); }}>Sign out</button>
           </div>
         </div>
       </aside>
@@ -263,13 +316,13 @@ export function App() {
                 aria-label="Filter by team"
                 value={teamId}
                 onChange={(e) => setTeamId(e.target.value)}
-                className="rounded-md border border-rule bg-card px-2.5 py-1.5 text-sm"
+                className="max-w-[48%] rounded-md border border-rule bg-card px-2.5 py-1.5 text-sm sm:max-w-64"
               >
                 <option value="">{isSuper ? 'All teams' : 'All my teams'}</option>
                 {data.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             )}
-            {data.accounts.length > 1 && (
+            {!dashboardHome && data.accounts.length > 1 && (
               <select
                 aria-label="Filter allowance by Claude account"
                 value={accountId}
@@ -291,26 +344,28 @@ export function App() {
           </div>
         </header>
 
-        <AlertBanner alerts={alerts} onAck={ackAlert} onInspect={inspectAlert} />
+        {!dashboardHome && <AlertBanner alerts={alerts} openCount={alertCount ?? 0} onAck={ackAlert} onInspect={inspectAlert} />}
 
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-8 sm:px-10">{page}</main>
+        <PluginRepositoryContext.Provider value={data.pluginRepositoryUrl}>
+          <main className="mx-auto w-full max-w-[1440px] px-4 py-8 sm:px-10">{page}</main>
 
-        <InviteModal
-          open={quickInviteOpen}
-          invite={quickInvite}
-          teams={data.teams}
-          accounts={data.accounts}
-          defaultTeamId={teamId ? Number(teamId) : (viewer.role === 'team_lead' ? viewer.teamIds[0] ?? null : null)}
-          requireTeam={viewer.role === 'team_lead'}
-          onClose={() => { setQuickInviteOpen(false); setQuickInvite(null); }}
-          onCreated={(i) => { setQuickInvite(i); load(); }}
-        />
+          <InviteModal
+            open={quickInviteOpen}
+            invite={quickInvite}
+            teams={data.teams}
+            accounts={data.accounts}
+            defaultTeamId={teamId ? Number(teamId) : (viewer.role === 'team_lead' ? viewer.teamIds[0] ?? null : null)}
+            requireTeam={viewer.role === 'team_lead'}
+            onClose={() => { setQuickInviteOpen(false); setQuickInvite(null); }}
+            onCreated={(i) => { setQuickInvite(i); load(); }}
+          />
+        </PluginRepositoryContext.Provider>
       </div>
     </div>
   );
 }
 
-function GlobalSearch({ data, a, nav, go }: { data: Overview; a: AData; nav: NavGroup[]; go: (r: string) => void }) {
+function GlobalSearch({ data, a, nav, go }: { data: Overview; a: AData | null; nav: NavGroup[]; go: (r: string) => void }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLInputElement>(null);
@@ -325,12 +380,12 @@ function GlobalSearch({ data, a, nav, go }: { data: Overview; a: AData; nav: Nav
   const results: { label: string; kind: string; route: string }[] = !t ? [] : [
     ...data.people.filter((p) => p.name.toLowerCase().includes(t) || p.gitEmails.some((e) => e.includes(t))).map((p) => ({ label: p.name, kind: 'Person', route: `/people/${p.id}` })),
     ...data.installations.filter((d) => d.name.toLowerCase().includes(t) || d.hostname?.toLowerCase().includes(t)).map((d) => ({ label: d.name, kind: 'Device', route: d.personId ? `/people/${d.personId}` : '/devices' })),
-    ...a.repos.filter((r) => r.repo?.includes(t)).map((r) => ({ label: r.repo!, kind: 'Repository', route: '/repositories' })),
+    ...(a?.repos ?? []).filter((r) => r.repo?.includes(t)).map((r) => ({ label: r.repo!, kind: 'Repository', route: '/repositories' })),
     ...nav.flatMap((g) => g.items).filter((it) => it.label.toLowerCase().includes(t)).map((it) => ({ label: it.label, kind: 'Page', route: it.href })),
   ].slice(0, 8);
   return (
-    <div className="relative w-full max-w-sm">
-      <input ref={ref} type="search" value={q} placeholder="Search people, devices, repositories   /"
+    <div className="relative min-w-0 max-w-sm flex-1 sm:w-full sm:flex-none">
+      <input ref={ref} type="search" value={q} placeholder="Search dashboard"
         aria-label="Search people, devices, repositories"
         onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => { if (e.key === 'Enter' && results[0]) { go(results[0].route); setQ(''); ref.current?.blur(); } }}

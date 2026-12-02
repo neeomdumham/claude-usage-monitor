@@ -27,7 +27,7 @@ function ticks(m: M, tz: string) {
 export function Meter({ m, tz, hero = false, selected = false, onSelect }: {
   m: M; tz: string; hero?: boolean; selected?: boolean; onSelect?: () => void;
 }) {
-  const p = pace(m);
+  const p = m.stale ? null : pace(m);
   const weekly = (windowSeconds(m.meterKey) ?? 0) > 86400;
   const tone = m.usedPercentage >= 90 ? 'limit' : p?.hitsLimitAt ? 'ahead' : 'fill';
   const fillClass = { fill: 'bg-fill', ahead: 'bg-ahead', limit: 'bg-limit' }[tone];
@@ -114,7 +114,7 @@ export function Meter({ m, tz, hero = false, selected = false, onSelect }: {
 }
 
 function PaceLine({ m, tz, weekly, hero }: { m: M; tz: string; weekly: boolean; hero: boolean }) {
-  const p = pace(m);
+  const p = m.stale ? null : pace(m);
   if (!p) return null;
   const cls = hero ? 'mt-2 text-sm' : 'text-xs';
   if (p.hitsLimitAt) {

@@ -88,6 +88,7 @@ export type Commit = {
 };
 export type Overview = {
   viewer: Viewer;
+  pluginRepositoryUrl: string;
   canDeleteSessions: boolean;
   teams: Team[];
   policy: { revision: number; data: PolicyData };

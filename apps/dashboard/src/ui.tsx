@@ -3,6 +3,20 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { createPortal } from 'react-dom';
 import { ago, type AdminAlert } from './lib.ts';
 
+export function Loading({ label, error, retry }: { label: string; error?: string; retry: () => void }) {
+  return error ? (
+    <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+      <p role="alert">{error}</p>
+      <button type="button" onClick={retry} className="rounded-md border border-rule px-3 py-1.5">Try again</button>
+    </div>
+  ) : (
+    <p role="status" className="flex items-center gap-2.5 text-sm text-muted">
+      <span aria-hidden className="size-4 rounded-full border-2 border-track border-t-fill motion-safe:animate-spin" />
+      {label}
+    </p>
+  );
+}
+
 export function Card({ title, sub, action, children, className = '' }: {
   title?: ReactNode; sub?: ReactNode; action?: ReactNode; children: ReactNode; className?: string;
 }) {
@@ -242,8 +256,9 @@ export function RowMenu({ label, items }: { label: string; items: { label: strin
 }
 
 /** High-visibility persistent alert banner for unacknowledged critical/warning alerts. */
-export function AlertBanner({ alerts, onAck, onInspect }: {
+export function AlertBanner({ alerts, openCount, onAck, onInspect }: {
   alerts: AdminAlert[];
+  openCount: number;
   onAck: (id: number) => Promise<void>;
   onInspect: (a: AdminAlert) => void;
 }) {
@@ -275,7 +290,7 @@ export function AlertBanner({ alerts, onAck, onInspect }: {
             <div className="min-w-0">
               <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                 <span className={`inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium text-paper ${critical ? 'bg-limit' : 'bg-ahead'}`}>
-                  {alerts.length} active alert{alerts.length === 1 ? '' : 's'}
+                  {openCount.toLocaleString()} active alert{openCount === 1 ? '' : 's'}
                 </span>
                 <span className="truncate">{first.title}</span>
                 {first.occurrences > 1 && <span className="text-xs font-normal text-muted">({first.occurrences}×)</span>}
@@ -285,7 +300,7 @@ export function AlertBanner({ alerts, onAck, onInspect }: {
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <a href="#/alerts" className="rounded-md border border-rule bg-card px-2.5 py-1 text-xs font-medium hover:bg-band">
-              {alerts.length > 1 ? `View all ${alerts.length}` : 'All alerts'}
+              {openCount > 1 ? `View all ${openCount.toLocaleString()}` : 'All alerts'}
             </a>
             <button type="button" onClick={() => onInspect(first)}
               className="rounded-md border border-rule bg-card px-2.5 py-1 text-xs font-medium hover:bg-band">

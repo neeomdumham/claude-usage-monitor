@@ -16,7 +16,7 @@ const env = (k: string) => {
 
 const sql = postgres(env('DATABASE_URL'), {
   onnotice: () => {},
-  connection: { 'usage_monitor.repo_substring': process.env.DASHBOARD_REPO_SUBSTRING?.trim() || 'blivius' },
+  connection: { 'usage_monitor.repo_substring': process.env.DASHBOARD_REPO_SUBSTRING?.trim() || '' },
 });
 await migrate(sql);
 const ownerPassword = env('OWNER_PASSWORD');
