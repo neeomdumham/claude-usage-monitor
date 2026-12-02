@@ -558,7 +558,7 @@ export function createApp({
       ranking = rankPeople(await sql`
         with ev as (
           select e.*, coalesce(e.credential_id, sb.credential_id) as cred_id
-          from usage_events e
+          from dashboard_usage_events e
           left join session_bindings sb on sb.session_id = e.session_id and sb.installation_id = e.installation_id
           where e.event_time >= ${start} and e.event_time < ${end}
         )
@@ -1204,7 +1204,7 @@ export function createApp({
     return sql`
       select a.id, a.at, a.actor, a.action, a.user_id, a.person_id, a.installation_id, a.details,
         u.name as user_name, p.name as person, i.name as device
-      from audit_log a
+      from dashboard_audit_log a
       left join users u on u.id = a.user_id
       left join people p on p.id = a.person_id
       left join installations i on i.id = a.installation_id
@@ -1230,10 +1230,10 @@ export function createApp({
     const limit = Math.min(200, Number(c.req.query('limit') ?? 100) || 100);
     const rows = (await auditQuery(c.req.query(), limit, scope.teamIds)).map(auditRow);
     const actions = (await sql`
-      select distinct a.action from audit_log a left join people p on p.id = a.person_id
+      select distinct a.action from dashboard_audit_log a left join people p on p.id = a.person_id
       where (${all} or p.team_id = any(${tids}::bigint[])) order by 1`).map((r) => r.action as string);
     const [{ n }] = await sql`
-      select count(*)::int as n from audit_log a left join people p on p.id = a.person_id
+      select count(*)::int as n from dashboard_audit_log a left join people p on p.id = a.person_id
       where (${all} or p.team_id = any(${tids}::bigint[]))`;
     return c.json({ events: rows, actions, total: n });
   });
@@ -1266,7 +1266,7 @@ export function createApp({
     const rows = await sql`
       select e.id, e.event_time, e.kind, e.session_id, e.repo, e.tool_name, e.file_path, e.branch, e.text, e.truncated,
         e.installation_id, i.name as device, i.person_id, p.name as person
-      from content_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+      from dashboard_content_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
       where (${all} or p.team_id = any(${tids}::bigint[]))
         and (${q.personId ?? null}::bigint is null or i.person_id = ${q.personId ? Number(q.personId) : null})
         and (${q.installationId ?? null}::bigint is null or e.installation_id = ${q.installationId ? Number(q.installationId) : null})
@@ -1301,7 +1301,7 @@ export function createApp({
       : null;
     const rows = await sql`
       select g.repo, g.sha, g.author_email, g.committed_at, g.additions, g.deletions, g.message, g.diff, p.id as person_id, p.name as person
-      from git_commits g join people p on g.author_email = any(p.git_emails)
+      from dashboard_git_commits g join people p on g.author_email = any(p.git_emails)
       where (${all} or p.team_id = any(${tids}::bigint[]))
         and (${q.personId ?? null}::bigint is null or p.id = ${q.personId ? Number(q.personId) : null})
         and (${q.repo ?? null}::text is null or g.repo = ${q.repo ?? null})
@@ -1409,7 +1409,7 @@ export function createApp({
         a.installation_id, i.name as device_name, a.title, a.message, a.details,
         a.created_at, a.last_seen_at, a.occurrences, a.last_notified_at, a.acknowledged_at,
         u.name as acknowledged_by
-      from admin_alerts a
+      from dashboard_admin_alerts a
       left join teams t on t.id = a.team_id
       left join people p on p.id = a.person_id
       left join installations i on i.id = a.installation_id
@@ -1419,7 +1419,7 @@ export function createApp({
       order by a.acknowledged_at is not null, a.severity = 'critical' desc, a.last_seen_at desc
       limit 100`;
     const [{ n }] = await sql`
-      select count(*)::int as n from admin_alerts a
+      select count(*)::int as n from dashboard_admin_alerts a
       where (${all} or a.team_id = any(${tids}::bigint[])) and a.acknowledged_at is null`;
     return c.json({
       unacknowledgedCount: n,
@@ -1647,7 +1647,7 @@ async function accountCards(sql: Sql, acct: Awaited<ReturnType<typeof accountSco
       if (!m) continue;
       const rows = await sql`
         select i.person_id, coalesce(p.name, i.name) as name, p.team_id, coalesce(sum(e.cost_usd), 0)::float8 as cost
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where coalesce(e.account_id, i.account_id) is not distinct from ${card.id}::bigint
           and e.event_time >= ${new Date((m.resetsAt - WINDOW_SECONDS[meterKey]) * 1000)} and e.event_time < ${new Date(m.resetsAt * 1000)}
         group by i.person_id, coalesce(p.name, i.name), p.team_id`;

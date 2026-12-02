@@ -24,38 +24,38 @@ export async function profile(sql: Sql, personId: number, policy: PolicyData, ra
   const [totals, hours, repos, models, efforts, sources, tools, decisions, compactions, prompts, subagents, errors, guard] = await Promise.all([
     sql`select count(*)::int as requests, count(distinct session_id)::int as sessions,
           coalesce(sum(cost_usd), 0)::float8 as cost, coalesce(sum(output_tokens), 0)::float8 as output
-        from usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end}`,
+        from dashboard_usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end}`,
     sql`select extract(isodow from event_time at time zone ${tz})::int as dow, extract(hour from event_time at time zone ${tz})::int as hour,
           count(*)::int as requests
-        from usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1, 2`,
+        from dashboard_usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1, 2`,
     sql`select repo, count(*)::int as requests, count(distinct session_id)::int as sessions, coalesce(sum(cost_usd), 0)::float8 as cost
-        from usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1 order by cost desc`,
+        from dashboard_usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1 order by cost desc`,
     sql`select model, coalesce(effort, '') as effort, count(*)::int as requests, coalesce(sum(cost_usd), 0)::float8 as cost
-        from usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1, 2 order by cost desc`,
+        from dashboard_usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1, 2 order by cost desc`,
     sql`select coalesce(effort, 'unspecified') as effort, count(*)::int as requests, count(distinct session_id)::int as sessions, coalesce(sum(cost_usd), 0)::float8 as cost
-        from usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1 order by cost desc`,
+        from dashboard_usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1 order by cost desc`,
     sql`select coalesce(query_source, 'unknown') as source, count(*)::int as requests, coalesce(sum(cost_usd), 0)::float8 as cost
-        from usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1 order by cost desc`,
+        from dashboard_usage_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} group by 1 order by cost desc`,
     sql`select attrs->>'tool_name' as tool, count(*)::int as calls,
           count(*) filter (where attrs->>'success' = 'false')::int as failures
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'tool_result'
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'tool_result'
         group by 1 order by calls desc limit 15`,
     sql`select coalesce(attrs->>'permission_mode', 'unknown') as mode, count(*)::int as n
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'tool_decision'
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'tool_decision'
         group by 1 order by n desc`,
     sql`select coalesce(attrs->>'trigger', 'unknown') as trigger, count(*)::int as n
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'compaction' group by 1`,
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'compaction' group by 1`,
     sql`select count(*)::int as n, coalesce(avg((attrs->>'prompt_length')::numeric), 0)::float8 as avg_length
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'user_prompt'`,
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'user_prompt'`,
     sql`select coalesce(attrs->>'agent_type', 'unknown') as agent, count(*)::int as n
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'subagent_completed'
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'subagent_completed'
         group by 1 order by n desc limit 10`,
     sql`select coalesce(attrs->>'status_code', 'unknown') as status, count(*)::int as n
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'api_error'
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'api_error'
         group by 1 order by n desc`,
     sql`select count(*) filter (where attrs->>'action' = 'blocked')::int as blocked,
           count(*) filter (where attrs->>'action' = 'warned')::int as warned
-        from activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'guard_event'`,
+        from dashboard_activity_events where installation_id in (${mine}) and event_time >= ${r.start} and event_time < ${r.end} and event_name = 'guard_event'`,
   ]);
 
   const t = totals[0];

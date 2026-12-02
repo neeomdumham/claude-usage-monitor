@@ -45,7 +45,7 @@ export async function deletePersonSessions(sql: Sql, personId: number, userId: n
       select item."installationId" as installation_id, item."sessionId" as session_id, matched.source_event_id
       from (${targets}) item
       join lateral (
-        select e.source_event_id from usage_events e
+        select e.source_event_id from dashboard_usage_events e
         where e.installation_id = item."installationId"
           and (e.session_id = item."sessionId" or (e.session_id is null and e.id = item."eventId"))
         limit 1
@@ -104,7 +104,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
         coalesce(sum(e.cost_usd) filter (where e.effort = 'xhigh'), 0)::float8 as xhigh_cost,
         mode() within group (order by e.repo) filter (where e.repo is not null) as top_repo,
         bool_or(sb.session_id is not null) as hooks_active
-      from usage_events e
+      from dashboard_usage_events e
       join installations i on i.id = e.installation_id
       left join people p on p.id = i.person_id
       left join session_bindings sb on sb.installation_id = e.installation_id and sb.session_id = e.session_id
@@ -153,7 +153,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
       coalesce(array_agg(distinct e.entrypoint) filter (where e.entrypoint is not null), '{}') as entrypoints,
       max(case e.effort when 'xhigh' then 4 when 'high' then 3 when 'medium' then 2 when 'low' then 1 else 0 end)::int as effort_rank,
       bool_or(sb.session_id is not null) as hooks_active
-    from usage_events e
+    from dashboard_usage_events e
     join installations i on i.id = e.installation_id
     left join people p on p.id = i.person_id
     left join teams t on t.id = p.team_id
@@ -173,7 +173,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
   const [effortRows, actRows, metricRows] = realSessionIds.length && instIds.length
     ? await Promise.all([
       sql`select installation_id, session_id, model, effort, count(*)::int as requests, coalesce(sum(cost_usd), 0)::float8 as cost_usd
-          from usage_events
+          from dashboard_usage_events
           where installation_id = any(${instIds}::bigint[]) and session_id = any(${realSessionIds})
             and event_time >= ${r.start} and event_time < ${r.end}
           group by 1, 2, 3, 4 order by cost_usd desc`,
@@ -182,7 +182,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
             count(*) filter (where event_name = 'tool_result')::int as tool_calls,
             count(*) filter (where event_name = 'guard_event' and attrs->>'action' = 'blocked')::int as guard_blocked,
             count(*) filter (where event_name = 'guard_event' and attrs->>'action' = 'warned')::int as guard_warned
-          from activity_events
+          from dashboard_activity_events
           where installation_id = any(${instIds}::bigint[]) and session_id = any(${realSessionIds})
             and event_time >= ${r.start} and event_time < ${r.end}
           group by 1, 2`,
@@ -192,7 +192,7 @@ export async function listSessions(sql: Sql, policy: PolicyData, opts: SessionFi
             coalesce(sum(value) filter (where name = 'lines_of_code.count' and attrs->>'type' = 'removed'), 0)::float8 as lines_removed,
             coalesce(sum(value) filter (where name = 'active_time.total' and attrs->>'type' = 'cli'), 0)::float8 as active_cli_sec,
             coalesce(sum(value) filter (where name = 'active_time.total' and attrs->>'type' = 'user'), 0)::float8 as active_user_sec
-          from metric_points
+          from dashboard_metric_points
           where installation_id = any(${instIds}::bigint[]) and session_id = any(${realSessionIds})
             and end_time >= ${r.start} and end_time < ${r.end}
           group by 1, 2`,
@@ -308,7 +308,7 @@ export async function activityCalendar(sql: Sql, policy: PolicyData, opts: Calen
           coalesce(sum(e.cost_usd), 0)::float8 as cost_usd,
           count(*) filter (where e.effort = 'xhigh')::int as xhigh_requests,
           count(distinct coalesce(i.person_id, -i.id))::int as active_people
-        from usage_events e
+        from dashboard_usage_events e
         join installations i on i.id = e.installation_id
         left join people p on p.id = i.person_id
         where e.event_time >= ${start} and e.event_time < ${end}
@@ -316,7 +316,7 @@ export async function activityCalendar(sql: Sql, policy: PolicyData, opts: Calen
           and (${personId}::bigint is null or i.person_id = ${personId})
         group by 1 order by 1`,
     sql`select (e.event_time at time zone ${tz})::date::text as day, e.repo, count(*)::int as requests
-        from usage_events e
+        from dashboard_usage_events e
         join installations i on i.id = e.installation_id
         left join people p on p.id = i.person_id
         where e.event_time >= ${start} and e.event_time < ${end} and e.repo is not null
@@ -324,18 +324,18 @@ export async function activityCalendar(sql: Sql, policy: PolicyData, opts: Calen
           and (${personId}::bigint is null or i.person_id = ${personId})
         group by 1, 2`,
     sql`select (g.committed_at at time zone ${tz})::date::text as day, count(*)::int as commits
-        from git_commits g join people p on g.author_email = any(p.git_emails)
+        from dashboard_git_commits g join people p on g.author_email = any(p.git_emails)
         where g.committed_at >= ${start} and g.committed_at < ${end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
           and (${personId}::bigint is null or p.id = ${personId})
         group by 1 order by 1`,
     sql`select distinct y from (
           select extract(year from e.event_time at time zone ${tz})::int as y
-          from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+          from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
           where (${all} or p.team_id = any(${tids}::bigint[])) and (${personId}::bigint is null or i.person_id = ${personId})
           union
           select extract(year from g.committed_at at time zone ${tz})::int as y
-          from git_commits g join people p on g.author_email = any(p.git_emails)
+          from dashboard_git_commits g join people p on g.author_email = any(p.git_emails)
           where (${all} or p.team_id = any(${tids}::bigint[])) and (${personId}::bigint is null or p.id = ${personId})
         ) t order by y desc`,
   ]);

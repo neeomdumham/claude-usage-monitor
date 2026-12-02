@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Added
+
+- matching repositories and linked sessions from dashboard views and totals.
 
 ## 0.6.11 — 2026-12-02
 

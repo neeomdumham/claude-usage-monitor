@@ -132,23 +132,8 @@ The range picker (Current 5h, This week, 7 days, or 30 days) scopes every page:
 - **Repository guard (Settings › Repository guard):** choose `Off`, `Warn`, or `Block` independently for sessions outside your configured `workNamespaces` (`outsideRepoMode`) and folders without a git repo (`noRepoMode`). Applied on-device at session start via `UserPromptSubmit` (`exit 2` before any API call) and `PreToolUse` (`exit 2` blocking file/shell escapes outside the allowed worktree).
 - **Admin alerts (Settings › Admin alerts & webhook):** surfaces a persistent top banner in the dashboard until acknowledged and optionally posts formatted notifications to a Slack, Discord, or generic JSON webhook (with a 60-minute per-alert cooldown and a **Send test webhook** button). Detects disabled plugin hooks (telemetry arriving without `SessionStart` bindings), outside-repo blocks/warnings, unaccounted 5-hour allowance jumps, and inactive devices.
 
+
 ### Content capture
-
-To exempt a superadmin's own devices from prompt text and outside-repository collection, go to **Teams & Admins →
-Dashboard accounts → Edit account details** and link the superadmin to their People record. Devices linked to that person
-report session telemetry only for configured work repositories. Add at least one organization or team work namespace
-to retain work activity. Account-wide allowance readings still report.
-
-To exclude a device entirely, set `EXCLUDED_DEVICE_HOSTNAMES=personal-mbp,DESKTOP-ABC123` in the server's `.env`
-and recreate the app container with `docker compose up -d app`. Use the reported hostname from **Devices**. See
-[Device privacy](TRANSPARENCY.md#device-privacy) for what each control covers.
-
-Settings › Content capture has five switches, all off by default: prompt text, commands and tool input, file
-contents and diffs, API error messages, and GitLab commit messages and diffs. Each device applies them at the start
-of its next session. The server drops content whose switch
-is off, redacts anything shaped like a secret before storing it, and deletes it after its own retention period (14
-days by default). File contents and diffs use Claude Code's beta tracing. Update TRANSPARENCY.md before changing what
-is collected.
 
 To count every commit, not only Claude's, set `GITLAB_TOKEN` (scope `read_api`) and `GITLAB_GROUP`, and/or
 `GITHUB_TOKEN` and `GITHUB_ORG`, in `.env`. For GitHub, use a fine-grained token whose resource owner is the

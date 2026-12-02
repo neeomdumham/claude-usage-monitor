@@ -338,3 +338,48 @@ create table if not exists plugin_releases (
   first_seen_at timestamptz not null default now()
 );
 create index if not exists usage_events_installation_time on usage_events (installation_id, event_time);
+
+-- Dashboard visibility is a read-time setting. The base tables still serve ingest, retention, and account meters.
+create or replace function dashboard_repo_hidden(repo text) returns boolean
+language sql stable as $$
+  select coalesce(strpos(lower(repo), nullif(lower(current_setting('usage_monitor.repo_substring', true)), '')) > 0, false)
+$$;
+
+create or replace view dashboard_hidden_sessions as
+  select distinct installation_id, session_id from (
+    select installation_id, session_id, repo from usage_events
+    union all select installation_id, session_id, repo from activity_events
+    union all select installation_id, session_id, repo from metric_points
+    union all select installation_id, session_id, repo from content_events
+  ) events
+  where nullif(current_setting('usage_monitor.repo_substring', true), '') is not null
+    and session_id is not null and dashboard_repo_hidden(repo);
+
+create or replace view dashboard_usage_events as
+  select e.* from usage_events e
+  where not dashboard_repo_hidden(e.repo) and not exists (
+    select 1 from dashboard_hidden_sessions h where h.installation_id=e.installation_id and h.session_id=e.session_id
+  );
+create or replace view dashboard_activity_events as
+  select e.* from activity_events e
+  where not dashboard_repo_hidden(e.repo) and not exists (
+    select 1 from dashboard_hidden_sessions h where h.installation_id=e.installation_id and h.session_id=e.session_id
+  );
+create or replace view dashboard_metric_points as
+  select e.* from metric_points e
+  where not dashboard_repo_hidden(e.repo) and not exists (
+    select 1 from dashboard_hidden_sessions h where h.installation_id=e.installation_id and h.session_id=e.session_id
+  );
+create or replace view dashboard_content_events as
+  select e.* from content_events e
+  where not dashboard_repo_hidden(e.repo) and not exists (
+    select 1 from dashboard_hidden_sessions h where h.installation_id=e.installation_id and h.session_id=e.session_id
+  );
+create or replace view dashboard_git_commits as
+  select g.* from git_commits g where not dashboard_repo_hidden(g.repo);
+create or replace view dashboard_audit_log as
+  select a.* from audit_log a where not dashboard_repo_hidden(a.details->>'repo');
+create or replace view dashboard_admin_alerts as
+  select a.* from admin_alerts a where not dashboard_repo_hidden(a.details->>'repo') and not exists (
+    select 1 from dashboard_hidden_sessions h where h.installation_id=a.installation_id and h.session_id=a.details->>'sessionId'
+  );

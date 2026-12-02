@@ -96,12 +96,12 @@ export async function peopleStats(sql: Sql, r: Range, policy: PolicyData, teamId
           count(*) filter (where e.entrypoint like 'sdk%')::int as sdk,
           coalesce(sum(e.cost_usd) filter (where e.query_source = 'subagent'), 0)::float8 as subagent_cost,
           mode() within group (order by e.model) as top_model
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
     sql`select ${pid} as pid, e.repo, coalesce(sum(e.cost_usd), 0)::float8 as cost
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
@@ -114,12 +114,12 @@ export async function peopleStats(sql: Sql, r: Range, policy: PolicyData, teamId
           count(*) filter (where a.event_name = 'tool_result' and a.attrs->>'success' = 'false')::int as tool_failures,
           count(*) filter (where a.event_name = 'compaction')::int as compactions,
           count(*) filter (where a.event_name = 'api_error')::int as api_errors
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1`,
     sql`select ${pid} as pid, a.attrs->>'category' as category, count(*)::int as n
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_name = 'prompt_label' and a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
@@ -132,24 +132,24 @@ export async function peopleStats(sql: Sql, r: Range, policy: PolicyData, teamId
           coalesce(sum(m.value) filter (where m.name = 'active_time.total' and m.attrs->>'type' = 'cli'), 0)::float8 as active_cli,
           coalesce(sum(m.value) filter (where m.name = 'code_edit_tool.decision' and m.attrs->>'decision' = 'accept'), 0)::float8 as accepted,
           coalesce(sum(m.value) filter (where m.name = 'code_edit_tool.decision' and m.attrs->>'decision' = 'reject'), 0)::float8 as rejected
-        from metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
+        from dashboard_metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
         where m.end_time >= ${r.start} and m.end_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1`,
     sql`select p.id as pid, count(*)::int as commits, sum(g.additions)::int as additions, sum(g.deletions)::int as deletions
-        from git_commits g join people p on g.author_email = any(p.git_emails)
+        from dashboard_git_commits g join people p on g.author_email = any(p.git_emails)
         where g.committed_at >= ${r.start} and g.committed_at < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1`,
     sql`select ${pid} as pid, (e.event_time at time zone ${tz})::date::text as day, coalesce(sum(e.cost_usd), 0)::float8 as cost
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${new Date(r.end.getTime() - 29 * DAY)} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2 order by 2`,
     // Sessions running at the same time on two different devices of one person.
     sql`with s as (
           select ${pid} as pid, e.installation_id as inst, e.session_id, min(e.event_time) as st, max(e.event_time) as en
-          from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+          from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
           where e.event_time >= ${r.start} and e.event_time < ${r.end} and e.session_id is not null
             and (${all} or p.team_id = any(${tids}::bigint[]))
           group by 1, 2, 3)
@@ -298,13 +298,13 @@ export async function analytics(sql: Sql, rangeKey: string, policy: PolicyData, 
         order by first_observed_at`,
     sql`select (e.event_time at time zone ${tz})::date::text as day, ${pid} as pid,
           coalesce(sum(e.cost_usd), 0)::float8 as cost, count(*)::int as requests
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2 order by 1`,
     sql`select coalesce(e.repo, '') as repo, ${pid} as pid, coalesce(sum(e.cost_usd), 0)::float8 as cost,
           count(*)::int as requests, count(distinct e.session_id)::int as sessions
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
@@ -313,20 +313,20 @@ export async function analytics(sql: Sql, rangeKey: string, policy: PolicyData, 
           coalesce(sum(m.value) filter (where m.name = 'pull_request.count'), 0)::float8 as prs,
           coalesce(sum(m.value) filter (where m.name = 'lines_of_code.count' and m.attrs->>'type' = 'added'), 0)::float8 as added,
           coalesce(sum(m.value) filter (where m.name = 'lines_of_code.count' and m.attrs->>'type' = 'removed'), 0)::float8 as removed
-        from metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
+        from dashboard_metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
         where m.end_time >= ${r.start} and m.end_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1`,
     // Strictly enrolled teammates (and scoped by team) so external org commits never leak into team Git totals.
     sql`select g.repo, count(*)::int as commits, sum(g.additions)::int as additions, sum(g.deletions)::int as deletions,
           count(distinct p.id)::int as authors
-        from git_commits g join people p on g.author_email = any(p.git_emails)
+        from dashboard_git_commits g join people p on g.author_email = any(p.git_emails)
         where g.committed_at >= ${r.start} and g.committed_at < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1`,
     sql`select extract(isodow from e.event_time at time zone ${tz})::int as dow, extract(hour from e.event_time at time zone ${tz})::int as hour,
           count(*)::int as requests
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
@@ -334,32 +334,32 @@ export async function analytics(sql: Sql, rangeKey: string, policy: PolicyData, 
           count(*) filter (where a.attrs->>'success' = 'false')::int as failures,
           percentile_cont(0.5) within group (order by (a.attrs->>'duration_ms')::float8) as p50,
           percentile_cont(0.95) within group (order by (a.attrs->>'duration_ms')::float8) as p95
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_name = 'tool_result' and a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1 order by calls desc limit 20`,
     sql`select ${pid} as pid, coalesce(a.attrs->>'permission_mode', 'unknown') as key, count(*)::int as n
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_name = 'tool_decision' and a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
     sql`select ${pid} as pid, coalesce(e.entrypoint, 'unknown') as key, count(*)::int as n
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
     sql`select ${pid} as pid, coalesce(e.query_source, 'unknown') as key, count(*)::int as n
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
     sql`select coalesce(a.attrs->>'status_code', 'unknown') as status, count(*)::int as n
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_name = 'api_error' and a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1 order by n desc`,
     sql`select coalesce(a.attrs->>'agent_type', 'unknown') as agent, count(*)::int as n
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_name = 'subagent_completed' and a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1 order by n desc limit 10`,
@@ -368,26 +368,26 @@ export async function analytics(sql: Sql, rangeKey: string, policy: PolicyData, 
           coalesce(sum(m.value) filter (where m.name = 'pull_request.count'), 0)::float8 as prs,
           coalesce(sum(m.value) filter (where m.name = 'lines_of_code.count' and m.attrs->>'type' = 'added'), 0)::float8 as added,
           coalesce(sum(m.value) filter (where m.name = 'lines_of_code.count' and m.attrs->>'type' = 'removed'), 0)::float8 as removed
-        from metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
+        from dashboard_metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
         where m.end_time >= ${r.start} and m.end_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2 order by 1`,
     sql`select (g.committed_at at time zone ${tz})::date::text as day, p.id as pid, count(*)::int as commits
-        from git_commits g join people p on g.author_email = any(p.git_emails)
+        from dashboard_git_commits g join people p on g.author_email = any(p.git_emails)
         where g.committed_at >= ${r.start} and g.committed_at < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2 order by 1`,
     sql`select coalesce(m.attrs->>'tool_name', 'unknown') as tool,
           coalesce(sum(m.value) filter (where m.attrs->>'decision' = 'accept'), 0)::float8 as accepted,
           coalesce(sum(m.value) filter (where m.attrs->>'decision' = 'reject'), 0)::float8 as rejected
-        from metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
+        from dashboard_metric_points m join installations i on i.id = m.installation_id left join people p on p.id = i.person_id
         where m.name = 'code_edit_tool.decision' and m.end_time >= ${r.start} and m.end_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1`,
     sql`select g.author_email as email, count(*)::int as commits,
           array_agg(distinct g.repo order by g.repo) as repos,
           max(g.committed_at) as last_commit_at
-        from git_commits g
+        from dashboard_git_commits g
         where g.committed_at >= ${r.start} and g.committed_at < ${r.end}
           and not exists (select 1 from people p where g.author_email = any(p.git_emails))
         group by 1 order by commits desc limit 30`,
@@ -396,20 +396,20 @@ export async function analytics(sql: Sql, rangeKey: string, policy: PolicyData, 
           sum(e.input_tokens)::float8 as input, sum(e.output_tokens)::float8 as output,
           sum(e.cache_read_tokens)::float8 as cache_read, sum(e.cache_creation_tokens)::float8 as cache_creation,
           coalesce(sum(e.cost_usd), 0)::float8 as cost
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1, 2`,
     sql`select flag_key, note, reviewed_at from flag_reviews where reviewed_at > now() - interval '7 days'`,
     sql`select coalesce(e.effort, 'unspecified') as effort, count(*)::int as requests,
           count(distinct e.session_id)::int as sessions, coalesce(sum(e.cost_usd), 0)::float8 as cost
-        from usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
         where e.event_time >= ${r.start} and e.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))
         group by 1 order by cost desc`,
     sql`select count(*) filter (where a.attrs->>'action' = 'blocked')::int as blocked,
           count(*) filter (where a.attrs->>'action' = 'warned')::int as warned
-        from activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
+        from dashboard_activity_events a join installations i on i.id = a.installation_id left join people p on p.id = i.person_id
         where a.event_name = 'guard_event' and a.event_time >= ${r.start} and a.event_time < ${r.end}
           and (${all} or p.team_id = any(${tids}::bigint[]))`,
   ]);
