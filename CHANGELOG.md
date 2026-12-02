@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.6.11 — 2026-12-02
+
 ### Changed
 
 - Successful device enrollment no longer prints a message in Claude Code. The invite page explains what the
@@ -9,15 +13,16 @@
 - Set `PLUGIN_REPOSITORY_URL` to point dashboard install commands and managed settings at a separate public
   plugin marketplace.
 
+### Fixed
+
+- Devices by hostname use the regular activity statuses in the Devices list.
+
 ## 0.6.10 — 2026-12-01
 
 ### Added
 
 - Link a superadmin dashboard account to their People record to disable prompt text and keep session telemetry only
   for work repositories on that person's devices.
-- Set `EXCLUDED_DEVICE_HOSTNAMES` on the server to refuse enrollment and telemetry from matching devices.
-- Superadmins can permanently delete selected sessions and their linked telemetry from a person's profile when
-  `SADMIN_ALLOWED_DANGEROUS_ACTION=true`. Deletion is off by default and recorded in the audit log.
 
 ## 0.6.9 — 2026-12-01
 
