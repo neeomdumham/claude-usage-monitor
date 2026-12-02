@@ -213,6 +213,9 @@ export const EnrollRequest = z.strictObject({
 export const EnrollResponse = z.strictObject({ installationId: z.int(), token: z.string(), person: z.string() });
 export type EnrollResponse = z.infer<typeof EnrollResponse>;
 
+export const PluginConfigResponse = z.strictObject({ repositoryUrl: z.url() });
+export type PluginConfigResponse = z.infer<typeof PluginConfigResponse>;
+
 export const AgentPolicyResponse = z.strictObject({
   revision: z.int(),
   data: PolicyData.extend({ workNamespaces: z.array(z.string().min(1).max(200)).max(60) }),

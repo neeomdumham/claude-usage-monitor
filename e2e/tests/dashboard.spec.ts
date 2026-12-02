@@ -136,6 +136,7 @@ test('range picker and global search', async ({ page }) => {
 
 test('invite: create a link, open it as the teammate would, cancel it', async ({ page, context }) => {
   await signIn(page);
+  const { repositoryUrl } = await (await page.request.get('/api/plugin-config')).json();
   await open(page, 'people', 'People');
   const name = `Test ${Date.now()}`;
   await page.getByRole('button', { name: 'Invite a teammate' }).click();
@@ -145,15 +146,18 @@ test('invite: create a link, open it as the teammate would, cancel it', async ({
   const link = await page.getByLabel('Invite link').textContent();
   expect(link).toMatch(/\/join#ccm_inv_[A-Za-z0-9_-]{20,}$/);
   await expect(page.getByLabel('Install command')).toContainText(`--config 'invite=${link}'`);
+  await expect(page.getByLabel('Install command')).toContainText(`--marketplace ${repositoryUrl}`);
 
-  // The join page is static: it must never call the API or show dashboard data.
+  // The join page requests the public marketplace URL and never calls a dashboard endpoint.
   const teammate = await context.browser()!.newPage();
   const calls: string[] = [];
   teammate.on('request', (r) => { if (r.url().includes('/api/')) calls.push(r.url()); });
   await teammate.goto(link!);
   await expect(teammate.getByRole('heading', { name: /Connect Claude Code/ })).toBeVisible();
   await expect(teammate.getByLabel('Install command')).toContainText(link!);
-  expect(calls).toEqual([]);
+  await expect(teammate.getByLabel('Install command')).toContainText(`--marketplace ${repositoryUrl}`);
+  await expect(teammate.getByRole('link', { name: 'Full list' })).toHaveAttribute('href', `${repositoryUrl.slice(0, -4)}/blob/HEAD/TRANSPARENCY.md`);
+  expect(calls.map((url) => new URL(url).pathname)).toEqual(['/api/plugin-config']);
   await teammate.goto(link!.replace(/#.*/, '#broken'));
   await expect(teammate.getByText('This link is incomplete')).toBeVisible();
   await teammate.close();
@@ -306,6 +310,7 @@ test('milestone 4: 5h window switch, high-effort sessions, alert banner, teams p
 
 test('milestone 5: clickable activity calendar drill-down, git email mapping modal, and guard/webhook settings', async ({ page }) => {
   await signIn(page);
+  const { repositoryUrl } = await (await page.request.get('/api/plugin-config')).json();
 
   // Activity page: click an active day cell on the GitHub-style calendar and verify Selected Period Inspector loads.
   await open(page, 'activity', 'When the team works');
@@ -327,6 +332,10 @@ test('milestone 5: clickable activity calendar drill-down, git email mapping mod
 
   // Settings page: Repository Guard mode saves cleanly and labels warn as silent admin-only.
   await open(page, 'settings', 'Settings');
+  const orgJoin = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Organization join link' }) });
+  await orgJoin.getByRole('button', { name: /^(Create|Replace) link$/ }).click();
+  const managed = await page.getByLabel('Managed settings with the organization join link').textContent();
+  expect(JSON.parse(managed!).extraKnownMarketplaces['usage-monitor-tools'].source).toEqual({ source: 'git', url: repositoryUrl });
   await expect(page.getByLabel('Outside-work repository mode')).toContainText('Alert admin only (silent)');
   await page.getByLabel('Outside-work repository mode').selectOption('block');
   await page.getByRole('button', { name: 'Save guard rules' }).click();
@@ -338,7 +347,7 @@ test('milestone 5: clickable activity calendar drill-down, git email mapping mod
   await open(page, 'people', 'People');
   await expect(page.getByRole('row').filter({ hasText: 'Imran Malik' })).toContainText('Needs update');
   await open(page, 'devices', 'Devices');
-  await expect(page.getByLabel('Switch marketplace to GitHub and update plugin')).toContainText('remote set-url origin https://github.com/neeomdumham/claude-usage-monitor.git');
+  await expect(page.getByLabel('Switch marketplace to GitHub and update plugin')).toContainText(`remote set-url origin ${repositoryUrl}`);
 
   // Reconnect device (refresh token in place) opens a single-use reconnect link modal.
   const devRow = page.getByRole('row').filter({ hasText: 'Imran Malik' }).first();

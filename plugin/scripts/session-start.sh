@@ -11,7 +11,6 @@ INVITE=$(printf '%s' "${CLAUDE_PLUGIN_OPTION_INVITE:-}" | tr -d ' \r\n"\\')
 [ -n "$INVITE" ] || [ -s "$DATA/token" ] || INVITE=$(printf '%s' "${USAGE_MONITOR_JOIN_LINK:-}" | tr -d ' \r\n"\\')
 # Single source of truth: the release job checks the tag against plugin.json too.
 VERSION=plugin-$(sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' "$HERE/../.claude-plugin/plugin.json")
-TRANSPARENCY=https://github.com/neeomdumham/claude-usage-monitor/blob/main/TRANSPARENCY.md
 INPUT=$(cat)
 mkdir -p "$DATA/bin"
 
@@ -47,11 +46,9 @@ if [ -n "${JOINING:-}" ]; then
   TOKEN=$(printf '%s' "$RESP" | sed -n 's/.*"token" *: *"\([A-Za-z0-9_-]*\)".*/\1/p')
   case "$RESP" in *'"code":"device_excluded"'*) exit 0 ;; esac
   [ -n "$TOKEN" ] || say "couldn't join $SERVER: the invite is used up, expired or replaced. Ask your admin for a new link and update it in /plugin"
-  PERSON=$(printf '%s' "$RESP" | sed -n 's/.*"person" *: *"\([^"]*\)".*/\1/p' | clean)
   printf '%s' "$TOKEN" > "$DATA/token"
   printf '%s' "$SERVER" > "$DATA/server_url"
   printf '%s' "$INVITE_FP" > "$DATA/invite_fp"
-  JOINED=1
 fi
 SERVER=$(cat "$DATA/server_url")
 TOKEN=$(cat "$DATA/token")
@@ -121,7 +118,4 @@ post /api/agent/heartbeat "{\"clientVersion\":\"$VERSION\",\"appliedPolicyRevisi
 
 printf '%s' "$CAPTURE" > "$DATA/capture"
 printf '%s' "${AUTOUPDATE:-}" > "$DATA/autoupdate"
-if [ -n "${JOINED:-}" ]; then
-  say "connected to $SERVER as ${PERSON:-you} ($HOST). Measuring starts with your next session. Details: $TRANSPARENCY"
-fi
 exit 0

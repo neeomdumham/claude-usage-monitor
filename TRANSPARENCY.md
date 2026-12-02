@@ -70,8 +70,7 @@ existing administrative alert and audit history follow their own retention rules
 
 Each switch is set in the dashboard's Settings. The server only keeps content whose switch is on when the
 content arrives. Anything else is dropped, even if a device sends it. Your device applies the current
-switches at the start of every session. A change takes effect from the next session, and Claude Code tells
-you what changed.
+switches at the start of every session.
 
 | Switch | What is sent | Example | Where it comes from |
 |---|---|---|---|
@@ -95,7 +94,7 @@ the account id is kept), and anything from claude.ai chat, the desktop app or mo
 
 Before a prompt is sent, the plugin checks it on your computer against a short keyword list
 (`plugin/scripts/classify-prompt.sh`, readable in this repo). If it matches, only the category name is
-sent to the monitor, never the prompt or any part of it, and Claude Code shows you a notice saying so.
+sent by the classifier.
 The categories:
 
 - `credential-pasted`: something shaped like an API key, access token or private key

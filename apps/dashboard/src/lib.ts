@@ -1,3 +1,5 @@
+import { createContext } from 'react';
+
 export type GuardMode = 'off' | 'warn' | 'block';
 export type AlertKind = 'plugin_disabled' | 'outside_blocked' | 'outside_warned' | 'unaccounted_burn' | 'inactive_device' | 'account_detected' | 'device_joined';
 
@@ -206,7 +208,12 @@ export function describeAudit(e: AuditEvent): string {
 }
 
 export const PLUGIN_UPDATE_CMD = 'claude plugin marketplace update usage-monitor-tools && claude plugin update usage-monitor@usage-monitor-tools';
-export const PLUGIN_MIGRATE_CMD = 'git -C ~/.claude/plugins/marketplaces/usage-monitor-tools remote set-url origin https://github.com/neeomdumham/claude-usage-monitor.git && sed -i.bak -E \'s|https://gitlab\\.com/[^"]*usage-monitor[^"]*\\.git|https://github.com/neeomdumham/claude-usage-monitor.git|g\' ~/.claude/settings.json ~/.claude/plugins/known_marketplaces.json && rm -f ~/.claude/settings.json.bak ~/.claude/plugins/known_marketplaces.json.bak && claude plugin marketplace update usage-monitor-tools && claude plugin update usage-monitor@usage-monitor-tools';
+export function pluginMigrateCommand(repositoryUrl: string) {
+  const oldRepo = 'https://(gitlab\\.com/[^"]*usage-monitor[^"]*\\.git|github\\.com/neeomdumham/claude-usage-monitor(\\.git)?)"';
+  return `git -C ~/.claude/plugins/marketplaces/usage-monitor-tools remote set-url origin ${repositoryUrl} && ` +
+    `sed -i.bak -E 's@${oldRepo}@${repositoryUrl}"@g' ~/.claude/settings.json ~/.claude/plugins/known_marketplaces.json && ` +
+    `rm -f ~/.claude/settings.json.bak ~/.claude/plugins/known_marketplaces.json.bak && ${PLUGIN_UPDATE_CMD}`;
+}
 
 export function isOutdated(clientVersion: string | null, latest: string | null) {
   if (!latest) return false;
@@ -367,11 +374,10 @@ export type Profile = {
   flags: Flag[];
 };
 
-export const MARKETPLACE_URL = 'https://github.com/neeomdumham/claude-usage-monitor.git';
-export const TRANSPARENCY_URL = 'https://github.com/neeomdumham/claude-usage-monitor/blob/main/TRANSPARENCY.md';
+export const PluginRepositoryContext = createContext('');
 export const inviteLink = (token: string, origin = window.location.origin) => `${origin}/join#${token}`;
-export const installCommand = (link: string) =>
-  `claude plugin install usage-monitor --marketplace ${MARKETPLACE_URL} --config 'invite=${link}'`;
+export const installCommand = (link: string, repositoryUrl: string) =>
+  `claude plugin install usage-monitor --marketplace ${repositoryUrl} --config 'invite=${link}'`;
 
 export async function call<T = any>(path: string, method = 'GET', body?: unknown): Promise<{ status: number; data: T }> {
   const res = await fetch(path, {

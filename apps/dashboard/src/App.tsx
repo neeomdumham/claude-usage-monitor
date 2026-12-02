@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AccountsPage } from './Accounts.tsx';
 import { AlertsPage } from './Alerts.tsx';
 import { AuditPage, DevicesPage, ModelsPage, PeoplePage } from './Admin.tsx';
@@ -6,7 +6,7 @@ import { Activity, Git, Repositories } from './Analytics.tsx';
 import { CaptureSettings, ContentPage, RecentCommits } from './Content.tsx';
 import { FlagItem, Home } from './Home.tsx';
 import {
-  PLUGIN_MIGRATE_CMD, PLUGIN_UPDATE_CMD,
+  pluginMigrateCommand, PluginRepositoryContext, PLUGIN_UPDATE_CMD,
   ago, call, inviteLink, isOutdated, lastSeen, personColors, personStatus, until,
   type AccountCard, type AdminAlert, type AlertKind, type Analytics as AData, type GuardMode, type Meter as M, type Overview, type PolicyData,
 } from './lib.ts';
@@ -457,6 +457,7 @@ function PersonPage({ id, data, a, range, go, reload }: { id: number; data: Over
 }
 
 function SettingsPage({ data, onDone }: { data: Overview; onDone: () => void }) {
+  const repositoryUrl = useContext(PluginRepositoryContext);
   const meters = data.meters;
   return (
     <div className="space-y-10">
@@ -482,7 +483,7 @@ function SettingsPage({ data, onDone }: { data: Overview; onDone: () => void }) 
 
       <Card title="Organization join link"
         sub="For a plugin your organization installs on every device through Claude Code managed settings. A device with this link joins without an invite, as a new person named after the computer, and moves to the right person on its own when its commit email matches a teammate’s.">
-        <OrgJoinLink />
+        <OrgJoinLink repositoryUrl={repositoryUrl} />
       </Card>
 
       <Card title="Allowance readings & plugin">
@@ -504,16 +505,16 @@ function SettingsPage({ data, onDone }: { data: Overview; onDone: () => void }) 
           </p>
           <Copy text={PLUGIN_UPDATE_CMD} label="Update plugin command" />
           <p className="text-xs">
-            Teammates who originally installed from GitLab must switch the marketplace to GitHub once, then restart Claude Code:
+            Teammates who installed from a previous marketplace repository can switch to the current URL, then restart Claude Code:
           </p>
-          <Copy text={PLUGIN_MIGRATE_CMD} label="Switch marketplace from GitLab to GitHub" />
+          <Copy text={pluginMigrateCommand(repositoryUrl)} label="Switch marketplace to GitHub and update plugin" />
         </div>
       </Card>
     </div>
   );
 }
 
-function OrgJoinLink() {
+function OrgJoinLink({ repositoryUrl }: { repositoryUrl: string }) {
   type Key = { createdAt: string; createdBy: string | null; uses: number; lastUsedAt: string | null };
   const [key, setKey] = useState<Key | null | undefined>(undefined);
   const [token, setToken] = useState<string | null>(null);
@@ -531,10 +532,9 @@ function OrgJoinLink() {
     setToken(method === 'POST' && r.status === 200 ? r.data.token ?? null : null);
     load();
   };
-  // The git URL form, not `{source: 'github', repo}`: Claude Code ignores a marketplace whose source differs from its
-  // managed entry, and devices installed with the README command registered this exact URL.
+  // Claude Code expects the git marketplace type and URL to match the registered source on the device.
   const managed = token && JSON.stringify({
-    extraKnownMarketplaces: { 'usage-monitor-tools': { source: { source: 'git', url: 'https://github.com/neeomdumham/claude-usage-monitor.git' }, autoUpdate: true } },
+    extraKnownMarketplaces: { 'usage-monitor-tools': { source: { source: 'git', url: repositoryUrl }, autoUpdate: true } },
     enabledPlugins: { 'usage-monitor@usage-monitor-tools': true },
     env: { USAGE_MONITOR_JOIN_LINK: inviteLink(token) },
   }, null, 2);

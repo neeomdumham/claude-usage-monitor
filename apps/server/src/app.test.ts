@@ -90,6 +90,18 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
   });
   after(() => sql?.end());
 
+  test('public plugin config uses the default or the configured GitHub repository', async () => {
+    const defaultConfig = await app.request('/api/plugin-config');
+    assert.equal(defaultConfig.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await defaultConfig.json(), { repositoryUrl: 'https://github.com/neeomdumham/claude-usage-monitor.git' });
+    const configured = createApp({ ...appConfig, pluginRepositoryUrl: ' https://github.com/team/public-plugin/ ' });
+    assert.deepEqual(await (await configured.request('/api/plugin-config')).json(), {
+      repositoryUrl: 'https://github.com/team/public-plugin.git',
+    });
+    assert.throws(() => createApp({ ...appConfig, pluginRepositoryUrl: 'https://user:password@github.com/team/public-plugin' }),
+      /PLUGIN_REPOSITORY_URL/);
+  });
+
   test('four identical account snapshots count as one account state', async () => {
     const reset = nowSec() + 3600;
     for (const name of ['a', 'b', 'c', 'd']) {

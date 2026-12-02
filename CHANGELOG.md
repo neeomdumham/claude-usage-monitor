@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-_Nothing yet._
+### Changed
+
+- Successful device enrollment no longer prints a message in Claude Code. The invite page explains what the
+  monitor collects.
+- Set `PLUGIN_REPOSITORY_URL` to point dashboard install commands and managed settings at a separate public
+  plugin marketplace.
 
 ## 0.6.10 — 2026-12-01
 

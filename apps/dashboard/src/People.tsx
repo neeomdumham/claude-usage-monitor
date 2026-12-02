@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { call, installCommand, inviteLink, type AccountCard, type Person, type Team } from './lib.ts';
+import { useContext, useEffect, useState } from 'react';
+import { call, installCommand, inviteLink, PluginRepositoryContext, type AccountCard, type Person, type Team } from './lib.ts';
 import { Modal } from './ui.tsx';
 
 export type Invite = {
@@ -95,6 +95,7 @@ export function InviteModal({ open, onClose, invite, onCreated, teams = [], acco
   defaultTeamId?: number | null;
   requireTeam?: boolean;
 }) {
+  const repositoryUrl = useContext(PluginRepositoryContext);
   const [name, setName] = useState('');
   const [teamId, setTeamId] = useState<string>(defaultTeamId ? String(defaultTeamId) : (requireTeam && teams[0] ? String(teams[0].id) : ''));
   const [accountId, setAccountId] = useState('');
@@ -140,7 +141,7 @@ export function InviteModal({ open, onClose, invite, onCreated, teams = [], acco
       >
         <div role="status">
           <p className="text-sm font-medium">One line in their terminal, then restart Claude Code</p>
-          <Copy text={installCommand(link)} label="Install command" />
+          <Copy text={installCommand(link, repositoryUrl)} label="Install command" />
           <p className="mt-5 text-sm font-medium">Or just the link, if they install from /plugin and paste it when asked</p>
           <Copy text={link} label="Invite link" />
           <div className="mt-6 flex justify-end">

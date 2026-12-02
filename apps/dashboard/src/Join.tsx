@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
-import { installCommand, MARKETPLACE_URL, TRANSPARENCY_URL } from './lib.ts';
+import { useContext, useEffect, useState } from 'react';
+import { installCommand, PluginRepositoryContext } from './lib.ts';
 import { Copy } from './People.tsx';
 
 /** What a teammate sees if they open their invite link in a browser. The secret stays in the fragment. */
 export function Join() {
+  const repositoryUrl = useContext(PluginRepositoryContext);
   const [link, setLink] = useState(window.location.href);
   useEffect(() => {
     const on = () => setLink(window.location.href);
@@ -25,10 +26,10 @@ export function Join() {
           <p className="mt-3 text-muted">
             Your admin invited you. Run this once in a terminal, then restart Claude Code. You keep using your own setup token.
           </p>
-          <Copy text={installCommand(link)} label="Install command" />
+          <Copy text={installCommand(link, repositoryUrl)} label="Install command" />
 
           <p className="mt-8 font-medium">Prefer doing it inside Claude Code?</p>
-          <Copy text={`/plugin marketplace add ${MARKETPLACE_URL}`} />
+          <Copy text={`/plugin marketplace add ${repositoryUrl}`} />
           <Copy text="/plugin install usage-monitor@usage-monitor-tools" />
           <p className="mt-2 text-sm text-muted">Paste this page’s address when it asks for the invite link, then restart.</p>
         </>
@@ -37,11 +38,11 @@ export function Join() {
       <div className="mt-12 border-t border-rule pt-6 text-sm">
         <h2 className="font-medium">What your admin will see</h2>
         <p className="mt-1 text-muted">
-          Allowance percentages, which models you used and how many tokens, tool names, permission modes, the repository
-          name, commit and line counts, and when. Prompts are checked on your computer for things like pasted secrets;
-          only a label is sent, and you’re told when that happens. Never your prompts, code, file contents, command text
-          or your token.{' '}
-          <a className="underline hover:text-ink" href={TRANSPARENCY_URL}>Full list</a>
+          The monitor reports usage metadata such as allowance percentages, models, token counts, tool names, and
+          repository names. The plugin checks prompts on your computer for patterns such as pasted credentials and
+          reports the matching category. Superadmins can enable additional collection, including prompt text, command
+          text, and file contents. These switches are off by default.{' '}
+          <a className="underline hover:text-ink" href={`${repositoryUrl.slice(0, -4)}/blob/HEAD/TRANSPARENCY.md`}>Full list</a>
         </p>
         <p className="mt-2 text-muted">The link works on two devices for 72 hours. Do not share it with anyone else.</p>
       </div>

@@ -52,6 +52,9 @@ hook() {
     CLAUDE_PLUGIN_OPTION_INVITE="${INVITE:-}" USAGE_MONITOR_JOIN_LINK="${JOIN:-}" CLAUDE_CODE_REMOTE="${REMOTE:-}" PATH="$P" "$SH" "$ROOT/scripts/$1"
 }
 start() { hook session-start.sh "{\"session_id\":\"${1:-s$TAG-$RUN}\"}"; }
+joined_person() {
+  [ -s "$D/token" ] && q "select p.name from installations i join people p on p.id = i.person_id where i.token_hash = '$(sha < "$D/token")'"
+}
 
 join_failures() {
   fresh; INVITE=
@@ -65,14 +68,17 @@ join_failures() {
   eq "nothing stored after a refused link" "$(ls "$D")" bin
 
   T=$(invite "{\"name\":\"Two Devices $TAG\"}")
-  fresh; INVITE=$(link "$T"); has "invite: first device joins" "$(start)" "connected to"
-  fresh; has "invite: second device joins" "$(start)" "connected to"
+  fresh; INVITE=$(link "$T"); eq "invite: first device joins silently" "$(start)" ""
+  eq "invite: first device enrolled" "$(joined_person)" "Two Devices $TAG"
+  fresh; eq "invite: second device joins silently" "$(start)" ""
+  eq "invite: second device enrolled" "$(joined_person)" "Two Devices $TAG"
   fresh; has "invite: third device is refused" "$(start)" "couldn't join"
   eq "nothing stored after a failed join" "$(ls "$D")" bin
 
   OLD=$(invite "{\"name\":\"Replaced $TAG\"}"); NEW=$(invite "{\"personId\":$(person "Replaced $TAG")}")
   fresh; INVITE=$(link "$OLD"); has "replaced link is refused" "$(start)" "couldn't join"
-  fresh; INVITE=$(link "$NEW"); has "newest link works" "$(start)" "connected to"
+  fresh; INVITE=$(link "$NEW"); eq "newest link joins silently" "$(start)" ""
+  eq "newest link enrolls the device" "$(joined_person)" "Replaced $TAG"
 
   T=$(invite "{\"name\":\"Late $TAG\"}")
   q "update invites set expires_at = now() - interval '1 hour' where person_id = $(person "Late $TAG")" >/dev/null
@@ -82,7 +88,8 @@ join_failures() {
   eq "no setup token in settings: session binds to the device only" \
     "$(q "select coalesce(credential_id::text, 'none') from session_bindings where session_id = 's$TAG-$RUN'")" none
   INVITE=$(link "$(invite "{\"name\":\"Moved $TAG\"}")")
-  has "a new link re-joins an already joined device" "$(start)" "as Moved $TAG"
+  eq "a new link re-joins an already joined device silently" "$(start)" ""
+  eq "a new link enrolls the device under the new person" "$(joined_person)" "Moved $TAG"
 
   # Organization join link (managed settings env): used only while the device has no token.
   ORG=$(curl -sf -b "$WORK/jar" -X POST "$API/api/dashboard/org-join-key" | jq -r .token)
@@ -91,7 +98,7 @@ join_failures() {
   eq "org link: a cloud session never joins and stays silent" "$(start)" ""
   eq "org link: nothing stored in a cloud session" "$(ls "$D")" ""
   REMOTE=
-  has "org link: joins with no invite" "$(start)" "connected to"
+  eq "org link: joins silently without an invite" "$(start)" ""
   eq "org link: the device is a new person" \
     "$(q "select p.from_org_key from installations i join people p on p.id = i.person_id where i.token_hash = '$(sha < "$D/token")'")" t
   JOIN=$(link ccm_org_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)
@@ -124,7 +131,8 @@ device() {
   NAME="Dev $TAG-$RUN"; SID=sess-$TAG-$RUN
   INVITE=$(link "$(invite "{\"name\":\"$NAME\"}")")
 
-  has "joins and names the person" "$(start "$SID")" "connected to $API as $NAME"
+  eq "first session joins silently" "$(start "$SID")" ""
+  eq "device enrolled under the invited person" "$(joined_person)" "$NAME"
   has "device token stored" "$(cat "$D/token" 2>/dev/null)" ccm_dev_
   eq "device token is private" "$(perm "$D/token")" 600
   eq "user's own settings kept" "$(jq -r .theme "$S")" dark

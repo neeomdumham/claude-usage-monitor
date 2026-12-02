@@ -41,14 +41,14 @@ Teammates never open the dashboard.
 1. In the dashboard, open **People › Invite a teammate** and enter their name. You get a link
    (`https://<monitor>/join#ccm_inv_…`) and a one-line install command. The link works on up to 2 of their devices
    for 72 hours. A new link for the same person cancels the old one.
-2. Send them the command, or just the link. They run:
+2. Send them the command from the dashboard, or just the link. With the default marketplace, the command looks like this:
    ```sh
    claude plugin install usage-monitor --marketplace https://github.com/neeomdumham/claude-usage-monitor.git --config 'invite=https://<monitor>/join#ccm_inv_…'
    ```
    Or, inside Claude Code, `/plugin install` and paste the link when asked. Opening the link in a browser shows the
-   same instructions and nothing else. Then they restart Claude Code.
-3. Their next session joins. Claude Code shows a one-time notice of what is collected, and the device appears
-   under their name. Measuring starts with the session after that.
+   installation instructions and explains what the monitor collects. Then they restart Claude Code.
+3. Their next session joins silently and the device appears under their name. Measuring starts with the session
+   after that.
 
 ### Install on every device (managed settings)
 
@@ -69,7 +69,13 @@ link on a device that hasn't joined yet.
 
 Keep the marketplace source exactly as the snippet writes it (`"source": "git"` with the `.git` URL). Claude Code
 ignores a marketplace whose registered source differs from its managed entry, and the plugin then fails to load with
-"added but ignored. Its source doesn't match". Devices installed with the command above registered that URL.
+"added but ignored. Its source doesn't match".
+
+To host the marketplace separately, set `PLUGIN_REPOSITORY_URL` to its public HTTPS GitHub repository URL in the
+server's `.env` and recreate the app with `docker compose up -d app`. The default is this repository. The dashboard
+uses the configured URL for install commands, managed settings, and marketplace migration. Include
+`TRANSPARENCY.md` at the root of the marketplace repository so the invite page can link to it. Set the
+repository metadata and documentation link in the published plugin manifest when you split the repositories.
 
 The plugin needs `sh` and `curl` (Git Bash on Windows) and one of node, python3 or macOS's built-in JavaScript to
 edit settings. It changes the user's `~/.claude/settings.json` (backup kept as `settings.json.usage-monitor-backup`):
@@ -139,7 +145,7 @@ and recreate the app container with `docker compose up -d app`. Use the reported
 
 Settings › Content capture has five switches, all off by default: prompt text, commands and tool input, file
 contents and diffs, API error messages, and GitLab commit messages and diffs. Each device applies them at the start
-of its next session and shows its user a notice naming what is now captured. The server drops content whose switch
+of its next session. The server drops content whose switch
 is off, redacts anything shaped like a secret before storing it, and deletes it after its own retention period (14
 days by default). File contents and diffs use Claude Code's beta tracing. Update TRANSPARENCY.md before changing what
 is collected.
@@ -211,12 +217,6 @@ the background once a device runs plugin 0.6.1 or later; teammates see one "Plug
 claude plugin marketplace update usage-monitor-tools && claude plugin update usage-monitor@usage-monitor-tools
 ```
 
-Teammates who originally installed from the older GitLab repository repoint the marketplace **in place** once (keeps their enrolled device token intact — do **not** run `marketplace remove`, which uninstalls the plugin and deletes its saved token):
-
-```sh
-git -C ~/.claude/plugins/marketplaces/usage-monitor-tools remote set-url origin https://github.com/neeomdumham/claude-usage-monitor.git && \
-  sed -i.bak -E 's|https://gitlab\.com/[^"]*usage-monitor[^"]*\.git|https://github.com/neeomdumham/claude-usage-monitor.git|g' ~/.claude/settings.json ~/.claude/plugins/known_marketplaces.json && \
-  rm -f ~/.claude/settings.json.bak ~/.claude/plugins/known_marketplaces.json.bak && \
-  claude plugin marketplace update usage-monitor-tools && \
-  claude plugin update usage-monitor@usage-monitor-tools
-```
+To move devices installed from this repository or the original GitLab marketplace, copy **Switch marketplace to GitHub
+and update plugin** from **Settings › Allowance readings & plugin**. It repoints their marketplace in place and preserves
+the enrolled device token.

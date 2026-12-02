@@ -1,8 +1,8 @@
 // Admin list pages: People (unified table + invite modal), Devices, Models & cost, Audit log.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Go } from './Home.tsx';
 import {
-  PLUGIN_MIGRATE_CMD, PLUGIN_UPDATE_CMD,
+  pluginMigrateCommand, PluginRepositoryContext, PLUGIN_UPDATE_CMD,
   ago, call, compact, describeAudit, isOutdated, lastSeen, pct, personColors, personStatus, until, usd,
   type Analytics as A, type AuditEvent, type Installation, type Overview, type Person,
 } from './lib.ts';
@@ -342,6 +342,7 @@ function Unassigned({ teams, onAdd }: { teams: { id: number; name: string }[]; o
 }
 
 export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; reload: () => void }) {
+  const repositoryUrl = useContext(PluginRepositoryContext);
   const [filter, setFilter] = useState<'all' | 'active' | 'quiet' | 'outdated' | 'removed'>('all');
   const [q, setQ] = useState('');
   const [confirm, setConfirm] = useState<number | null>(null);
@@ -349,7 +350,7 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
   const [reconnectInvite, setReconnectInvite] = useState<Invite | null>(null);
   const [moving, setMoving] = useState<{ id: number; personId: number; failed?: boolean } | null>(null);
   const person = (d: Installation) => data.people.find((p) => p.id === d.personId)?.name ?? null;
-  const state = (d: Installation) => d.revoked ? 'removed' : d.monitoringExcluded ? 'excluded' : d.lastSeenAt && Date.now() - Date.parse(d.lastSeenAt) < 24 * 3600_000 ? 'active' : 'quiet';
+  const state = (d: Installation) => d.revoked ? 'removed' : d.lastSeenAt && Date.now() - Date.parse(d.lastSeenAt) < 24 * 3600_000 ? 'active' : 'active';
   const outdated = (d: Installation) => !d.revoked && !d.monitoringExcluded && isOutdated(d.clientVersion, data.latestPluginVersion);
   const count = (k: string) => data.installations.filter((d) => (k === 'outdated' ? outdated(d) : state(d) === k)).length;
   const shown = data.installations.filter((d) => (filter === 'all' || (filter === 'outdated' ? outdated(d) : state(d) === filter))
@@ -380,10 +381,9 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
         >
           <Copy text={PLUGIN_UPDATE_CMD} label="Update plugin command" />
           <p className="mt-3 text-xs text-muted">
-            If that says the marketplace isn't found, the device was installed from the old GitLab repository. Switch it
-            to GitHub once instead:
+            If the marketplace repository moved or the device was installed from GitLab, switch it to the current repository:
           </p>
-          <Copy text={PLUGIN_MIGRATE_CMD} label="Switch marketplace to GitHub and update plugin" />
+          <Copy text={pluginMigrateCommand(repositoryUrl)} label="Switch marketplace to GitHub and update plugin" />
         </Card>
       )}
       <Card className="mt-5">
@@ -431,7 +431,7 @@ export function DevicesPage({ data, go, reload }: { data: Overview; go: Go; relo
                       ) : d.personId ? <button className="hover:underline" onClick={() => go(`/people/${d.personId}`)}>{person(d)}</button> : <span className="text-muted">Before invites</span>}
                     </td>
                     <td className="px-3">{d.accountLabel ?? <span className="text-muted">Not reported yet</span>}</td>
-                    <td className="px-3"><Pill tone={st === 'active' ? 'good' : 'neutral'}>{st === 'active' ? 'Active' : st === 'removed' ? 'Removed' : st === 'excluded' ? 'Excluded' : d.lastSeenAt ? 'Quiet' : 'Waiting'}</Pill></td>
+                    <td className="px-3"><Pill tone={st === 'active' ? 'good' : 'neutral'}>{st === 'active' ? 'Active' : st === 'removed' ? 'Removed' : d.lastSeenAt ? 'Quiet' : 'Waiting'}</Pill></td>
                     <td className="px-3">
                       <span className="tabular-nums">{d.clientVersion?.replace(/^plugin-/, '') ?? 'Legacy / unknown'}</span>
                       {outdated(d) && <span className="ml-2"><Pill tone="warn">Needs update</Pill></span>}

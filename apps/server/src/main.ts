@@ -32,6 +32,7 @@ const app = createApp({
   git,
   allowDangerousActions: process.env.SADMIN_ALLOWED_DANGEROUS_ACTION === 'true',
   excludedDeviceHostnames,
+  pluginRepositoryUrl: process.env.PLUGIN_REPOSITORY_URL,
   publicUrl: process.env.PUBLIC_URL?.trim().replace(/\/+$/, '') || undefined,
 });
 

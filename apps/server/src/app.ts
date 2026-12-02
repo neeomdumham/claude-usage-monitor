@@ -7,7 +7,7 @@ import postgres from 'postgres';
 import { z } from 'zod';
 import {
   AgentBatch, DEFAULT_POLICY, DEVICE_PREFIX, EnrollRequest, ORG_KEY_PREFIX, GuardEvent, Heartbeat, INVITE_PREFIX, PolicyData, PromptLabel,
-  type AgentPolicyResponse,
+  type AgentPolicyResponse, type PluginConfigResponse,
   GitIdentity, QuotaSnapshot, SessionBinding, SessionDeletion, WINDOW_SECONDS, type ActivityEvent, type MetricPoint, type UsageEvent,
 } from '@usage-monitor/contracts';
 import {
@@ -32,7 +32,19 @@ export type AppConfig = {
   publicUrl?: string;
   excludedDeviceHostnames?: string[];
   allowDangerousActions?: boolean;
+  pluginRepositoryUrl?: string;
 };
+
+const DEFAULT_PLUGIN_REPOSITORY = 'https://github.com/neeomdumham/claude-usage-monitor.git';
+
+function pluginRepoUrl(value: string | undefined) {
+  const match = /^https:\/\/github\.com\/([a-z\d-]+)\/([a-z\d_.-]+?)(?:\.git)?\/?$/i
+    .exec(value?.trim() || DEFAULT_PLUGIN_REPOSITORY);
+  if (!match || match[2] === '.' || match[2] === '..') {
+    throw new Error('PLUGIN_REPOSITORY_URL must be a public HTTPS GitHub repository URL, such as https://github.com/org/plugin.git');
+  }
+  return `https://github.com/${match[1]}/${match[2]}.git`;
+}
 
 type DevicePrivacy = { workOnly: boolean; excluded: boolean; teamNamespaces: string[] };
 const normalizedHostname = (hostname: string | null | undefined) => hostname?.trim().toLowerCase() ?? '';
@@ -139,13 +151,18 @@ async function retireReplaced(tx: Sql, instId: number) {
   }
 }
 
-export function createApp({ sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch, publicUrl, excludedDeviceHostnames = [], allowDangerousActions = false }: AppConfig) {
+export function createApp({
+  sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch,
+  publicUrl, excludedDeviceHostnames = [], allowDangerousActions = false, pluginRepositoryUrl,
+}: AppConfig) {
   const excludedHosts = new Set(excludedDeviceHostnames.map(normalizedHostname).filter(Boolean));
   const isExcluded = (hostname?: string | null) => excludedHosts.has(normalizedHostname(hostname));
+  const pluginConfig: PluginConfigResponse = { repositoryUrl: pluginRepoUrl(pluginRepositoryUrl) };
   const app = new Hono<{ Variables: { installationId: number; viewer: Viewer; devicePrivacy: DevicePrivacy } }>();
   app.use('/api/*', bodyLimit({ maxSize: 1024 * 1024 }));
   app.use('/v1/*', bodyLimit({ maxSize: 5 * 1024 * 1024 })); // OTLP batches
   app.get('/api/health', (c) => c.json({ ok: true }));
+  app.get('/api/plugin-config', (c) => c.json(pluginConfig, 200, { 'cache-control': 'no-store' }));
 
   // ---------- admin auth (superadmin + team_lead; password-only login stays backward compatible) ----------
   app.post('/api/auth/login', async (c) => {
