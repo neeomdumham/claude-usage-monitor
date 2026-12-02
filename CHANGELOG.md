@@ -2,9 +2,17 @@
 
 ## Unreleased
 
+_Nothing yet._
+
+## 0.6.12 — 2026-12-02
+
 ### Added
 
-- matching repositories and linked sessions from dashboard views and totals.
+- Apply the repository to match the linked sessions in dashboard views and totals.
+
+### Changed
+
+- Read the device hostname list from `DEVICE_HOSTNAME_LIST`.
 
 ## 0.6.11 — 2026-12-02
 
