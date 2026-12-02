@@ -5,7 +5,7 @@
 
 x-secrets: &secrets
   OWNER_EMAIL: ${OWNER_EMAIL:-}
-  EXCLUDED_DEVICE_HOSTNAMES: ${EXCLUDED_DEVICE_HOSTNAMES:-}
+  DEVICE_HOSTNAME_LIST: ${DEVICE_HOSTNAME_LIST:-}
   DASHBOARD_REPO_SUBSTRING: ${DASHBOARD_REPO_SUBSTRING:-}
   PLUGIN_REPOSITORY_URL: ${PLUGIN_REPOSITORY_URL:-}
   SADMIN_ALLOWED_DANGEROUS_ACTION: ${SADMIN_ALLOWED_DANGEROUS_ACTION:-false}
@@ -174,7 +174,7 @@ services:
       SESSION_SECRET: plugin-test
       SECURE_COOKIES: "false"
       PUBLIC_URL: http://localhost:8787 # a device on http://127.0.0.1:8787 moves here (plugin/test/run.sh)
-      EXCLUDED_DEVICE_HOSTNAMES: privacy-excluded-test
+      DEVICE_HOSTNAME_LIST: privacy-excluded-test
     ports: ["127.0.0.1:8788:8787"]
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8787/api/health"]

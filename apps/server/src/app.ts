@@ -30,7 +30,7 @@ export type AppConfig = {
   git?: GitSources; fetch?: typeof fetch;
   /** Canonical https origin. Devices that joined on another address (an old domain) move to it. */
   publicUrl?: string;
-  excludedDeviceHostnames?: string[];
+  ignoredDeviceHostnames?: string[];
   allowDangerousActions?: boolean;
   pluginRepositoryUrl?: string;
 };
@@ -153,9 +153,9 @@ async function retireReplaced(tx: Sql, instId: number) {
 
 export function createApp({
   sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch,
-  publicUrl, excludedDeviceHostnames = [], allowDangerousActions = false, pluginRepositoryUrl,
+  publicUrl, ignoredDeviceHostnames = [], allowDangerousActions = false, pluginRepositoryUrl,
 }: AppConfig) {
-  const excludedHosts = new Set(excludedDeviceHostnames.map(normalizedHostname).filter(Boolean));
+  const excludedHosts = new Set(ignoredDeviceHostnames.map(normalizedHostname).filter(Boolean));
   const isExcluded = (hostname?: string | null) => excludedHosts.has(normalizedHostname(hostname));
   const pluginConfig: PluginConfigResponse = { repositoryUrl: pluginRepoUrl(pluginRepositoryUrl) };
   const app = new Hono<{ Variables: { installationId: number; viewer: Viewer; devicePrivacy: DevicePrivacy } }>();

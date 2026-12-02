@@ -24,7 +24,7 @@ const ownerEmail = process.env.OWNER_EMAIL?.trim() || 'owner@local';
 await syncOwnerPassword(sql, ownerPassword, ownerEmail);
 
 const git = { gitlab: gitlabConfig(), github: githubConfig() };
-const excludedDeviceHostnames = (process.env.EXCLUDED_DEVICE_HOSTNAMES ?? '').split(',')
+const ignoredDeviceHostnames = (process.env.DEVICE_HOSTNAME_LIST ?? '').split(',')
   .map((hostname) => hostname.trim().toLowerCase()).filter(Boolean);
 const app = createApp({
   sql,
@@ -34,7 +34,7 @@ const app = createApp({
   secureCookies: process.env.SECURE_COOKIES !== 'false',
   git,
   allowDangerousActions: process.env.SADMIN_ALLOWED_DANGEROUS_ACTION === 'true',
-  excludedDeviceHostnames,
+  ignoredDeviceHostnames,
   pluginRepositoryUrl: process.env.PLUGIN_REPOSITORY_URL,
   publicUrl: process.env.PUBLIC_URL?.trim().replace(/\/+$/, '') || undefined,
 });
@@ -47,7 +47,7 @@ if (existsSync(dist)) {
 
 // Raw-event retention & inactive-device checks from owner policy.
 setInterval(() => cleanup(sql).catch(console.error), 3600_000);
-setInterval(() => currentPolicy(sql).then(({ data }) => checkInactiveDevices(sql, fetch, data, excludedDeviceHostnames)).catch(console.error), 3600_000);
+setInterval(() => currentPolicy(sql).then(({ data }) => checkInactiveDevices(sql, fetch, data, ignoredDeviceHostnames)).catch(console.error), 3600_000);
 
 // Hourly commit sync (GitLab group and/or GitHub organization), when configured.
 if (gitConfigured(git)) {

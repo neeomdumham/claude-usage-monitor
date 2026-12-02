@@ -341,7 +341,7 @@ export async function alertOrgDeviceJoined(sql: Sql, f: typeof fetch, policy: Po
  * Runs hourly: flags teammates who previously sent heartbeats but have gone completely silent across all
  * active devices for longer than policy.inactiveDaysAlert days.
  */
-export async function checkInactiveDevices(sql: Sql, f: typeof fetch, policy: PolicyData, excludedDeviceHostnames: string[] = []): Promise<number> {
+export async function checkInactiveDevices(sql: Sql, f: typeof fetch, policy: PolicyData, ignoredDeviceHostnames: string[] = []): Promise<number> {
   if (policy.inactiveDaysAlert <= 0) return 0;
   const rows = await sql`
     with per_person as (
@@ -352,7 +352,7 @@ export async function checkInactiveDevices(sql: Sql, f: typeof fetch, policy: Po
         (array_agg(i.name order by i.last_heartbeat_at desc nulls last))[1] as latest_device
       from people p
       join installations i on i.person_id = p.id and i.revoked_at is null
-        and not (coalesce(lower(trim(i.hostname)), '') = any(${excludedDeviceHostnames}::text[]))
+        and not (coalesce(lower(trim(i.hostname)), '') = any(${ignoredDeviceHostnames}::text[]))
       left join lateral (
         select max(event_time) as last_ev from usage_events where installation_id = i.id
       ) ev on true

@@ -605,7 +605,7 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     const token = await enroll('Laptop owner');
     await sql`update installations set name = 'Renamed display label', last_heartbeat_at = now() - interval '30 days'`;
     const filtered = createApp({
-      sql, ownerPassword: 'pw', sessionSecret: 'secret', secureCookies: false, excludedDeviceHostnames: [' MBP '],
+      sql, ownerPassword: 'pw', sessionSecret: 'secret', secureCookies: false, ignoredDeviceHostnames: [' MBP '],
     });
     const headers = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
     const inv = await invite({ name: 'New device' });
