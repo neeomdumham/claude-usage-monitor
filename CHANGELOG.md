@@ -4,6 +4,13 @@
 
 _Nothing yet._
 
+## 0.6.14 — 2026-12-03
+
+### Fixed
+
+- Speed up dashboard queries when `DASHBOARD_REPO_SUBSTRING` is set. Postgres now uses repository search indexes to find matching sessions across telemetry sources.
+- Leave the sign-in form as soon as credentials are accepted. Load the dashboard overview before analytics and alerts, and offer a retry if the overview fails or times out.
+
 ## 0.6.13 — 2026-12-02
 
 ### Changed
