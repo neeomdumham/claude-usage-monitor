@@ -4,6 +4,17 @@
 
 _Nothing yet._
 
+## 0.6.15 — 2026-12-03
+
+### Fixed
+
+- Load account allowance and reset times independently of usage estimates. Open an account row to load its estimates. Dashboard reports use a separate, bounded database connection pool.
+- Filter linked sessions through an indexed repository lookup. The server backfills existing sessions on first startup and updates the lookup as telemetry arrives or is deleted.
+
+### Changed
+
+- **Dashboard API:** `/api/dashboard/overview` returns account metadata without contribution estimates. Use `/api/dashboard/accounts/:id/estimates` for estimates and `includeRanking=true` on the overview for the legacy ranking.
+
 ## 0.6.14 — 2026-12-03
 
 ### Fixed
