@@ -120,20 +120,20 @@ export function App() {
     const tq = teamId ? `&teamId=${encodeURIComponent(teamId)}` : '';
     const tqFirst = teamId ? `?teamId=${encodeURIComponent(teamId)}` : '';
     const aq = analyticsAccountId ? `&accountId=${encodeURIComponent(analyticsAccountId)}` : ''; // which account's window and burn line
+    const overviewResult = await call<Overview>(`/api/dashboard/overview?includeRanking=false${tq}`, 'GET', undefined, AbortSignal.timeout(15_000)).catch(() => null);
+    if (id !== loadId.current) return;
+    if (overviewResult?.status === 401) return clearSession();
+    if (overviewResult?.status !== 200 || !overviewResult.data) return setOverviewError(teamId);
+    setOverview({ teamId, data: overviewResult.data, at: Date.now() });
+    setAuthed(true);
+
     await Promise.all([
-      call<Overview>(`/api/dashboard/overview?includeRanking=false${tq}`).catch(() => null).then((r) => {
-        if (id !== loadId.current) return;
-        if (r?.status === 401) return clearSession();
-        if (r?.status !== 200 || !r.data) return setOverviewError(teamId);
-        setOverview({ teamId, data: r.data, at: Date.now() });
-        setAuthed(true);
-      }),
-      call<AData>(`/api/dashboard/analytics?range=${encodeURIComponent(analyticsRange)}${tq}${aq}`).catch(() => null).then((r) => {
+      call<AData>(`/api/dashboard/analytics?range=${encodeURIComponent(analyticsRange)}${tq}${aq}`, 'GET', undefined, AbortSignal.timeout(25_000)).catch(() => null).then((r) => {
         if (id !== loadId.current) return;
         if (r?.status !== 200 || !r.data) return setAnalyticsError(analyticsScope);
         setAnalytics({ scope: analyticsScope, data: r.data });
       }),
-      call<{ alerts: AdminAlert[]; unacknowledgedCount: number }>(`/api/dashboard/alerts${tqFirst}`).catch(() => null).then((r) => {
+      call<{ alerts: AdminAlert[]; unacknowledgedCount: number }>(`/api/dashboard/alerts${tqFirst}`, 'GET', undefined, AbortSignal.timeout(25_000)).catch(() => null).then((r) => {
         if (id !== loadId.current) return;
         if (r?.status !== 200 || !r.data) return setAlertsError(teamId);
         setAlertsError(null);
@@ -166,17 +166,19 @@ export function App() {
   useEffect(() => {
     currentLoad.current = fetchDashboard;
     fetchDashboard();
-    const poll = setInterval(fetchDashboard, 60_000);
-    const clock = setInterval(() => tick((n) => n + 1), 30_000);
     return () => {
       currentLoad.current = null;
       loadId.current++;
-      clearInterval(poll);
-      clearInterval(clock);
     };
   }, [fetchDashboard]);
+  useEffect(() => {
+    if (authed !== true) return;
+    const poll = setInterval(fetchDashboard, 60_000);
+    const clock = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => { clearInterval(poll); clearInterval(clock); };
+  }, [authed, fetchDashboard]);
 
-  if (authed === false) return <Login onDone={load} />;
+  if (authed === false) return <Login onDone={() => { setAuthed(true); void load(); }} />;
   if (!activeOverview) return <div className="px-8 py-16"><Loading label="Loading dashboard…" error={overviewError === teamId ? 'Could not load the dashboard.' : undefined} retry={load} /></div>;
 
   const { data, at } = activeOverview;
@@ -919,12 +921,18 @@ function Login({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setError('');
     const payload = email.trim() ? { email: email.trim(), password } : { password };
-    const r = await call('/api/auth/login', 'POST', payload);
-    if (r.status === 200) onDone();
-    else setError(email.trim() ? 'Invalid email or password.' : 'That password is wrong. It is OWNER_PASSWORD in the server’s .env.');
+    const r = await call('/api/auth/login', 'POST', payload, AbortSignal.timeout(15_000)).catch(() => null);
+    setSubmitting(false);
+    if (r?.status === 200 && r.data?.ok) onDone();
+    else if (r?.status === 401) setError(email.trim() ? 'Invalid email or password.' : 'That password is wrong. It is OWNER_PASSWORD in the server’s .env.');
+    else setError('Could not sign in. Try again.');
   };
   return (
     <main className="grid min-h-screen place-items-center px-4">
@@ -943,8 +951,8 @@ function Login({ onDone }: { onDone: () => void }) {
           <input type="password" autoFocus autoComplete="current-password" value={password}
             onChange={(e) => setPassword(e.target.value)} className="rounded-md border border-rule bg-paper px-3 py-2 text-base" />
         </label>
-        {error && <p className="mt-2 text-sm text-limit">{error}</p>}
-        <button className="mt-5 w-full rounded-md bg-ink py-2.5 font-medium text-paper">Sign in</button>
+        {error && <p role="alert" className="mt-2 text-sm text-limit">{error}</p>}
+        <button disabled={submitting} className="mt-5 w-full rounded-md bg-ink py-2.5 font-medium text-paper disabled:opacity-60">{submitting ? 'Signing in…' : 'Sign in'}</button>
       </form>
     </main>
   );

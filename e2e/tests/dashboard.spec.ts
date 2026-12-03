@@ -25,14 +25,28 @@ async function open(page: Page, route: string, heading: string | RegExp) {
   await expect(page.getByRole('heading', { name: heading }).first()).toBeVisible();
 }
 
-test('sign-in: a wrong password is refused, the right one opens the dashboard', async ({ page }) => {
+test('sign-in: accepted credentials leave the sign-in form while the dashboard loads and a failed load is retryable', async ({ page }) => {
   await page.goto('/');
   await page.getByLabel('Owner password').fill('wrong');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText('That password is wrong')).toBeVisible();
-  await page.getByLabel('Owner password').fill(PASSWORD);
-  await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Claude account allowance' })).toBeVisible();
+  const releaseOverview = Promise.withResolvers<void>();
+  await page.route('**/api/dashboard/overview?*', async (route) => {
+    await releaseOverview.promise;
+    await route.fulfill({ status: 503, json: {} });
+  }, { times: 1 });
+  try {
+    await page.getByLabel('Owner password').fill(PASSWORD);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.getByRole('status')).toHaveText('Loading dashboard…');
+    await expect(page.getByLabel('Owner password')).toHaveCount(0);
+    releaseOverview.resolve();
+    await expect(page.getByRole('alert')).toHaveText('Could not load the dashboard.');
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByRole('heading', { name: 'Claude account allowance' })).toBeVisible();
+  } finally {
+    releaseOverview.resolve();
+  }
 });
 
 test('dashboard refresh shows allowance while sessions and alerts load independently', async ({ page }) => {

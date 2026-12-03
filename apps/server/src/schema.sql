@@ -345,6 +345,19 @@ language sql stable as $$
   select coalesce(strpos(lower(repo), nullif(lower(current_setting('usage_monitor.repo_substring', true)), '')) > 0, false)
 $$;
 
+create extension if not exists pg_trgm;
+create index if not exists usage_events_repo_search on usage_events using gin (lower(repo) gin_trgm_ops) where session_id is not null;
+create index if not exists activity_events_repo_search on activity_events using gin (lower(repo) gin_trgm_ops) where session_id is not null;
+create index if not exists metric_points_repo_search on metric_points using gin (lower(repo) gin_trgm_ops) where session_id is not null;
+create index if not exists content_events_repo_search on content_events using gin (lower(repo) gin_trgm_ops) where session_id is not null;
+
+-- Escape LIKE metacharacters so the configured substring keeps its literal meaning.
+create or replace function dashboard_repo_pattern() returns text
+language sql stable as $$
+  select '%' || replace(replace(replace(lower(nullif(current_setting('usage_monitor.repo_substring', true), '')),
+    chr(92), chr(92) || chr(92)), '%', chr(92) || '%'), '_', chr(92) || '_') || '%'
+$$;
+
 create or replace view dashboard_hidden_sessions as
   select distinct installation_id, session_id from (
     select installation_id, session_id, repo from usage_events
@@ -353,7 +366,7 @@ create or replace view dashboard_hidden_sessions as
     union all select installation_id, session_id, repo from content_events
   ) events
   where nullif(current_setting('usage_monitor.repo_substring', true), '') is not null
-    and session_id is not null and dashboard_repo_hidden(repo);
+    and session_id is not null and lower(repo) like dashboard_repo_pattern();
 
 create or replace view dashboard_usage_events as
   select e.* from usage_events e

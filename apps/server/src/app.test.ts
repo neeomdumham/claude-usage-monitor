@@ -102,6 +102,26 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
       /PLUGIN_REPOSITORY_URL/);
   });
 
+  test('repository filtering matches a literal substring and hides linked events on only the matched installation', async () => {
+    await sql.begin(async (tx) => {
+      const devices = await tx`insert into installations (name, token_hash) values ('first', 'first'), ('second', 'second') returning id`;
+      const [first, second] = devices;
+      const match = String.raw`host/Org/MiX%_\Sub`;
+      await tx`insert into activity_events (source_event_id, installation_id, session_id, event_name, event_time, repo) values
+        ('source', ${first.id}, 'shared-id', 'tool_result', now(), ${match}),
+        ('near', ${first.id}, 'other-id', 'tool_result', now(), 'host/org/mix-xsub')`;
+      await tx`insert into content_events (source_event_id, installation_id, session_id, kind, event_time) values
+        ('linked', ${first.id}, 'shared-id', 'prompt', now()),
+        ('other-device', ${second.id}, 'shared-id', 'prompt', now()),
+        ('unrelated', ${first.id}, 'other-id', 'prompt', now())`;
+      await tx`select set_config('usage_monitor.repo_substring', ${String.raw`mix%_\sub`}, true)`;
+      const visible = () => tx`select source_event_id from dashboard_content_events order by source_event_id`.then((rows) => rows.map((r) => r.source_event_id));
+      assert.deepEqual(await visible(), ['other-device', 'unrelated']);
+      await tx`select set_config('usage_monitor.repo_substring', '', true)`;
+      assert.deepEqual(await visible(), ['linked', 'other-device', 'unrelated']);
+    });
+  });
+
   test('four identical account snapshots count as one account state', async () => {
     const reset = nowSec() + 3600;
     for (const name of ['a', 'b', 'c', 'd']) {

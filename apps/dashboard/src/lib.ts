@@ -380,9 +380,10 @@ export const inviteLink = (token: string, origin = window.location.origin) => `$
 export const installCommand = (link: string, repositoryUrl: string) =>
   `claude plugin install usage-monitor --marketplace ${repositoryUrl} --config 'invite=${link}'`;
 
-export async function call<T = any>(path: string, method = 'GET', body?: unknown): Promise<{ status: number; data: T }> {
+export async function call<T = any>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<{ status: number; data: T }> {
   const res = await fetch(path, {
     method,
+    signal,
     headers: body ? { 'content-type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
