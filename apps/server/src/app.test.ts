@@ -78,7 +78,7 @@ const otlp = (sessionId: string, requestId: string, prompt = 'x') => ({
     ['input_tokens', 'output_tokens'].map((key) => ({ key, value: { intValue: '7' } as any })),
   ) }] }] }],
 });
-const overview = async (window = 'seven_day') => (await owner(`/api/dashboard/overview?window=${window}`)).json();
+const overview = async (window = 'seven_day') => (await owner(`/api/dashboard/overview?window=${window}&includeRanking=true`)).json();
 
 describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
   beforeEach(async () => {
@@ -117,9 +117,30 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
       await tx`select set_config('usage_monitor.repo_substring', ${String.raw`mix%_\sub`}, true)`;
       const visible = () => tx`select source_event_id from dashboard_content_events order by source_event_id`.then((rows) => rows.map((r) => r.source_event_id));
       assert.deepEqual(await visible(), ['other-device', 'unrelated']);
+      await tx`insert into metric_points (source_key, installation_id, session_id, name, start_time, end_time, value, repo)
+        values ('metric', ${first.id}, 'shared-id', 'test', now(), now(), 1, ${match.toLowerCase()}) on conflict do nothing`;
+      await tx`delete from activity_events where source_event_id = 'source'`;
+      assert.deepEqual(await visible(), ['other-device', 'unrelated']);
+      await tx`update metric_points set repo = 'host/org/public' where source_key = 'metric'`;
+      assert.deepEqual(await visible(), ['linked', 'other-device', 'unrelated']);
+      assert.equal((await tx`select count(*)::int as n from dashboard_session_repos where repo = ${match.toLowerCase()}`)[0].n, 0);
+      await tx`update metric_points set repo = ${match} where source_key = 'metric'`;
+      assert.deepEqual(await visible(), ['other-device', 'unrelated']);
       await tx`select set_config('usage_monitor.repo_substring', '', true)`;
       assert.deepEqual(await visible(), ['linked', 'other-device', 'unrelated']);
     });
+  });
+
+  test('dashboard overview with live allowance can load without the usage reporting view', async () => {
+    const token = await enroll('Teammate');
+    await agent(token, '/api/agent/events', { events: [ev('request', null)], snapshots: [snap('seven_day', 41, nowSec() + 3600)] });
+    await sql`alter view dashboard_usage_events rename to unavailable_usage_report`;
+    const response = await owner('/api/dashboard/overview');
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.equal(data.meters[0].usedPercentage, 41);
+    assert.equal(data.accounts.length, 1);
+    assert.equal(data.ranking, null);
   });
 
   test('four identical account snapshots count as one account state', async () => {
@@ -825,7 +846,7 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     await otlpPost(nilaDev.token, '/v1/logs', promptLog(12, 'frontend prompt'));
 
     // Shamim sees global meters, ONLY Backend team, ONLY Rafi across overview and analytics.
-    const leadOverview = await (await shamim('/api/dashboard/overview')).json();
+    const leadOverview = await (await shamim('/api/dashboard/overview?includeRanking=true')).json();
     assert.equal(leadOverview.canDeleteSessions, false);
     assert.equal(leadOverview.meters[0].usedPercentage, 42);
     assert.deepEqual(leadOverview.teams.map((t: any) => t.name), ['Backend']);
@@ -1134,7 +1155,7 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal(Date.parse(onlyA.range.end) / 1000, resetA);
     assert.deepEqual(onlyA.burn.map((x: any) => x.pct), [63]);
     // estimates: everyone's points on an account add up to its meter
-    const cardA = o.accounts.find((x: any) => x.id === idA);
+    const cardA = await (await owner(`/api/dashboard/accounts/${idA}/estimates`)).json();
     assert.equal(cardA.people.length, 1);
     assert.equal(cardA.people[0].ptsWeek, 63);
     assert.equal(cardA.otherTeams, null);
@@ -1195,14 +1216,16 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     const o = await (await lead('/api/dashboard/overview')).json();
     assert.deepEqual(o.meters.map((m: any) => m.usedPercentage), [40], 'never Frontend-only account B');
     assert.equal(o.accounts.length, 1);
-    assert.deepEqual(o.accounts[0].people.map((p: any) => [p.name, p.ptsWeek]), [['Rafi', 10]]);
-    assert.equal(o.accounts[0].otherTeams.ptsWeek, 30, 'Nila only as an other-teams total');
+    const estimates = await (await lead(`/api/dashboard/accounts/${o.accounts[0].id}/estimates`)).json();
+    assert.deepEqual(estimates.people.map((p: any) => [p.name, p.ptsWeek]), [['Rafi', 10]]);
+    assert.equal(estimates.otherTeams.ptsWeek, 30, 'Nila only as an other-teams total');
     assert.deepEqual((await (await lead('/api/dashboard/analytics?range=window')).json()).burn.map((x: any) => x.pct), [40]);
     const list = await (await lead('/api/dashboard/accounts')).json();
     assert.deepEqual(list.accounts[0].devices.map((d: any) => d.personName), ['Rafi']);
     assert.equal(list.accounts[0].otherTeamDevices, 1);
     // a lead can't invite onto, or rename, an account their teams don't use
     const idB = (await sql`select account_id from installations where account_id <> ${o.accounts[0].id}`)[0].account_id;
+    assert.equal((await lead(`/api/dashboard/accounts/${idB}/estimates`)).status, 404);
     assert.equal((await lead('/api/dashboard/invites', { method: 'POST', body: JSON.stringify({ name: 'X', accountId: Number(idB) }) })).status, 403);
     assert.equal((await lead(`/api/dashboard/accounts/${idB}`, { method: 'PATCH', body: JSON.stringify({ label: 'Mine' }) })).status, 403);
     // the superadmin's team filter applies the same rule

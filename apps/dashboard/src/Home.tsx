@@ -35,7 +35,7 @@ export function Home({ data, a, teamId, accountId, alerts, alertCount, alertErro
           </div>
           {critical && <a href="#/alerts" className="inline-flex min-h-8 items-center text-sm font-medium text-limit underline underline-offset-4">View critical alert</a>}
         </div>
-        <Allowance key={accountId} data={data} accountId={accountId} />
+        <Allowance key={accountId} data={data} accountId={accountId} teamId={teamId} />
       </section>
 
       {data.people.length === 0 && (

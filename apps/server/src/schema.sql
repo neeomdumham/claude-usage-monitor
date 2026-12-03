@@ -358,15 +358,88 @@ language sql stable as $$
     chr(92), chr(92) || chr(92)), '%', chr(92) || '%'), '_', chr(92) || '_') || '%'
 $$;
 
-create or replace view dashboard_hidden_sessions as
-  select distinct installation_id, session_id from (
+create or replace function maintain_dashboard_session_repos() returns trigger
+language plpgsql as $$
+declare
+  delta_sql text;
+  entry record;
+begin
+  delta_sql := case tg_op
+    when 'INSERT' then 'select installation_id, session_id, repo, 1 as delta from new_events'
+    when 'DELETE' then 'select installation_id, session_id, repo, -1 as delta from old_events'
+    else 'select installation_id, session_id, repo, 1 as delta from new_events
+          union all select installation_id, session_id, repo, -1 as delta from old_events'
+  end;
+  for entry in execute '
+    select installation_id, session_id, lower(repo) as repo, sum(delta) as count_delta
+    from (' || delta_sql || ') events
+    where session_id is not null and repo is not null
+    group by installation_id, session_id, lower(repo) having sum(delta) <> 0
+    order by installation_id, session_id, lower(repo)'
+  loop
+    if entry.count_delta > 0 then
+      insert into dashboard_session_repos (installation_id, session_id, session_hash, repo, event_count)
+      values (entry.installation_id, entry.session_id, sha256(convert_to(entry.session_id, 'UTF8')), entry.repo, entry.count_delta)
+      on conflict (installation_id, session_hash, repo)
+      do update set event_count = dashboard_session_repos.event_count + excluded.event_count;
+    else
+      update dashboard_session_repos set event_count = event_count + entry.count_delta
+      where installation_id = entry.installation_id and session_hash = sha256(convert_to(entry.session_id, 'UTF8'))
+        and repo = entry.repo returning event_count into entry.count_delta;
+      if entry.count_delta = 0 then
+        delete from dashboard_session_repos
+        where installation_id = entry.installation_id and session_hash = sha256(convert_to(entry.session_id, 'UTF8'))
+          and repo = entry.repo;
+      end if;
+    end if;
+  end loop;
+  return null;
+end
+$$;
+
+-- Backfill and install the write-side projection atomically. Future starts leave it in place.
+do $$
+declare
+  source text;
+begin
+  if to_regclass('dashboard_session_repos') is not null then return; end if;
+  lock table usage_events, activity_events, metric_points, content_events in share row exclusive mode;
+  if to_regclass('dashboard_session_repos') is not null then return; end if;
+  create table dashboard_session_repos (
+    installation_id bigint not null,
+    session_id text not null,
+    -- OTLP session IDs can exceed the B-tree key size.
+    session_hash bytea not null,
+    repo text not null,
+    event_count bigint not null check (event_count >= 0),
+    primary key (installation_id, session_hash, repo)
+  );
+  insert into dashboard_session_repos (installation_id, session_id, session_hash, repo, event_count)
+  select installation_id, session_id, sha256(convert_to(session_id, 'UTF8')), lower(repo), count(*) from (
     select installation_id, session_id, repo from usage_events
     union all select installation_id, session_id, repo from activity_events
     union all select installation_id, session_id, repo from metric_points
     union all select installation_id, session_id, repo from content_events
   ) events
+  where session_id is not null and repo is not null
+  group by installation_id, session_id, lower(repo);
+  create index dashboard_session_repos_search on dashboard_session_repos using gin (repo gin_trgm_ops);
+
+  foreach source in array array['usage_events', 'activity_events', 'metric_points', 'content_events'] loop
+    execute format('create trigger dashboard_repos_on_insert after insert on %I
+      referencing new table as new_events for each statement execute function maintain_dashboard_session_repos()', source);
+    execute format('create trigger dashboard_repos_on_delete after delete on %I
+      referencing old table as old_events for each statement execute function maintain_dashboard_session_repos()', source);
+    execute format('create trigger dashboard_repos_on_update after update on %I
+      referencing old table as old_events new table as new_events for each statement execute function maintain_dashboard_session_repos()', source);
+  end loop;
+end
+$$;
+
+create or replace view dashboard_hidden_sessions as
+  select distinct installation_id, session_id from dashboard_session_repos
   where nullif(current_setting('usage_monitor.repo_substring', true), '') is not null
-    and session_id is not null and lower(repo) like dashboard_repo_pattern();
+    and repo like dashboard_repo_pattern();
 
 create or replace view dashboard_usage_events as
   select e.* from usage_events e

@@ -48,6 +48,8 @@ export type AccountEstimate = {
 };
 export type AccountCard = {
   id: number | null; label: string; teamId: number | null; teamName: string | null; detected: boolean;
+};
+export type AccountEstimates = {
   people: AccountEstimate[];
   otherTeams: { cost5h: number; pts5h: number; costWeek: number; ptsWeek: number } | null; // people outside this view
 };

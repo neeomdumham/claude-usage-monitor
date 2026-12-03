@@ -26,7 +26,7 @@ import { activityCalendar, deletePersonSessions, keepTelemetry, listSessions } f
 
 export type Sql = ReturnType<typeof postgres>;
 export type AppConfig = {
-  sql: Sql; ownerPassword: string; ownerEmail?: string; sessionSecret: string; secureCookies: boolean;
+  sql: Sql; reportSql?: Sql; ownerPassword: string; ownerEmail?: string; sessionSecret: string; secureCookies: boolean;
   git?: GitSources; fetch?: typeof fetch;
   /** Canonical https origin. Devices that joined on another address (an old domain) move to it. */
   publicUrl?: string;
@@ -152,7 +152,7 @@ async function retireReplaced(tx: Sql, instId: number) {
 }
 
 export function createApp({
-  sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch,
+  sql, reportSql = sql, ownerPassword, ownerEmail = 'owner@local', sessionSecret, secureCookies, git = {}, fetch: f = fetch,
   publicUrl, ignoredDeviceHostnames = [], allowDangerousActions = false, pluginRepositoryUrl,
 }: AppConfig) {
   const excludedHosts = new Set(ignoredDeviceHostnames.map(normalizedHostname).filter(Boolean));
@@ -528,34 +528,18 @@ export function createApp({
     const all = scope.teamIds === null;
     const tids = scope.teamIds ?? [];
     const policy = await currentPolicy(sql);
-    const now = Date.now() / 1000;
     const acct = await accountScope(sql, scope.teamIds, c.req.query('accountId'));
-    // Latest reading per account and meter: accounts never overwrite each other.
-    const meters = (await sql`
-      select distinct on (account_id, meter_key) account_id, meter_key, label, used_percentage::float8 as pct,
-        extract(epoch from resets_at)::float8 as resets_at, last_observed_at, source
-      from quota_snapshots where ${inAccounts(sql, 'account_id', acct)}
-      order by account_id, meter_key, last_observed_at desc`).map((m) => ({
-      accountId: m.account_id === null ? null : Number(m.account_id),
-      meterKey: m.meter_key as string,
-      label: m.label as string | null,
-      usedPercentage: m.pct as number,
-      resetsAt: m.resets_at as number,
-      observedAt: (m.last_observed_at as Date).toISOString(),
-      source: m.source as string,
-      expired: (m.resets_at as number) <= now, // window rolled over; value unknown until next reading
-      stale: now - (m.last_observed_at as Date).getTime() / 1000 > policy.data.freshnessThresholdSec,
-    }));
-    const accounts = await accountCards(sql, acct, meters, scope.teamIds);
+    const meters = await dashboardMeters(sql, acct, policy.data.freshnessThresholdSec);
+    const accounts = await accountCards(sql, acct, meters);
 
     const window = c.req.query('window') ?? 'seven_day';
     const live = meters.filter((m) => m.meterKey === window && !m.expired);
     let ranking = null; // null = window boundary unknown
-    if (c.req.query('includeRanking') !== 'false' && live.length && WINDOW_SECONDS[window]) {
+    if (c.req.query('includeRanking') === 'true' && live.length && WINDOW_SECONDS[window]) {
       // Several accounts reset at different times: rank over the span covering all their current windows.
       const start = new Date((Math.min(...live.map((m) => m.resetsAt)) - WINDOW_SECONDS[window]) * 1000);
       const end = new Date(Math.max(...live.map((m) => m.resetsAt)) * 1000);
-      ranking = rankPeople(await sql`
+      ranking = rankPeople(await reportSql`
         with ev as (
           select e.*, coalesce(e.credential_id, sb.credential_id) as cred_id
           from dashboard_usage_events e
@@ -582,7 +566,7 @@ export function createApp({
     const installations = (await sql`
       select i.id, i.name, i.person_id, i.hostname, i.os, i.joined_ip, i.created_at, i.last_heartbeat_at, i.applied_policy_revision,
         i.capabilities, i.client_version, i.queue_depth, i.dropped_count, i.revoked_at, i.account_id, a.label as account_label,
-        greatest(i.last_heartbeat_at, (select max(event_time) from usage_events where installation_id = i.id)) as last_seen_at
+        greatest(i.last_heartbeat_at, (select event_time from usage_events where installation_id = i.id order by event_time desc limit 1)) as last_seen_at
       from installations i left join people p on p.id = i.person_id left join accounts a on a.id = i.account_id
       where (${all} or p.team_id = any(${tids}::bigint[]))
       order by i.id`).map((i) => ({
@@ -1140,18 +1124,29 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  app.get('/api/dashboard/accounts/:id/estimates', async (c) => {
+    const id = c.req.param('id');
+    if (id !== 'none' && (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(Number(id)))) return c.json({ error: 'account not found' }, 404);
+    const scope = resolveTeamScope(c.get('viewer'), c.req.query('teamId'));
+    const acct = await accountScope(sql, scope.teamIds, id);
+    const meters = await dashboardMeters(sql, acct, 0);
+    const [account] = await accountCards(sql, acct, meters);
+    if (!account) return c.json({ error: 'account not found' }, 404);
+    return c.json(await accountEstimates(reportSql, account.id, meters, scope.teamIds));
+  });
+
   app.get('/api/dashboard/analytics', async (c) => {
     const scope = resolveTeamScope(c.get('viewer'), c.req.query('teamId'));
     const range = c.req.query('range') ?? 'window';
     const acct = await accountScope(sql, scope.teamIds, c.req.query('accountId'));
-    return c.json(await analytics(sql, range, (await currentPolicy(sql)).data, gitConfigured(git), scope.teamIds, acct));
+    return c.json(await analytics(reportSql, range, (await currentPolicy(sql)).data, gitConfigured(git), scope.teamIds, acct));
   });
 
   app.get('/api/dashboard/sessions', async (c) => {
     const scope = resolveTeamScope(c.get('viewer'), c.req.query('teamId'));
     const q = c.req.query();
     const sort = q.sort === 'cost' || q.sort === 'effort' ? q.sort : 'recent';
-    const data = await listSessions(sql, (await currentPolicy(sql)).data, {
+    const data = await listSessions(reportSql, (await currentPolicy(sql)).data, {
       rangeKey: q.range ?? 'window',
       teamIds: scope.teamIds,
       acct: await accountScope(sql, scope.teamIds, q.accountId, q.personId ? Number(q.personId) : null),
@@ -1168,7 +1163,7 @@ export function createApp({
     const scope = resolveTeamScope(c.get('viewer'), c.req.query('teamId'));
     const q = c.req.query();
     const year = q.year ? Number(q.year) : null;
-    const data = await activityCalendar(sql, (await currentPolicy(sql)).data, {
+    const data = await activityCalendar(reportSql, (await currentPolicy(sql)).data, {
       year: Number.isFinite(year) ? year : null,
       teamIds: scope.teamIds,
       personId: q.personId ? Number(q.personId) : null,
@@ -1405,7 +1400,7 @@ export function createApp({
     const all = scope.teamIds === null;
     const tids = scope.teamIds ?? [];
     const includeAck = c.req.query('includeAcknowledged') === 'true';
-    const rows = await sql`
+    const rows = await reportSql`
       select a.id, a.kind, a.severity, a.team_id, t.name as team_name, a.person_id, p.name as person_name,
         a.installation_id, i.name as device_name, a.title, a.message, a.details,
         a.created_at, a.last_seen_at, a.occurrences, a.last_notified_at, a.acknowledged_at,
@@ -1419,7 +1414,7 @@ export function createApp({
         and (${includeAck} or a.acknowledged_at is null)
       order by a.acknowledged_at is not null, a.severity = 'critical' desc, a.last_seen_at desc
       limit 100`;
-    const [{ n }] = await sql`
+    const [{ n }] = await reportSql`
       select count(*)::int as n from dashboard_admin_alerts a
       where (${all} or a.team_id = any(${tids}::bigint[])) and a.acknowledged_at is null`;
     return c.json({
@@ -1622,13 +1617,27 @@ async function ingestMetrics(sql: Sql, inst: number, points: MetricPoint[]) {
 type MeterRow = { accountId: number | null; meterKey: string; usedPercentage: number; resetsAt: number; expired: boolean };
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-/**
- * One card per visible account: owner team, and each person's labeled ESTIMATE of the points they used in each
- * live window = meter % x their share of that account's API-price cost in the window. Never summed across accounts.
- * People outside the viewer's teams collapse into one otherTeams line. Events without an account key count toward
- * their device's current account.
- */
-async function accountCards(sql: Sql, acct: Awaited<ReturnType<typeof accountScope>>, meters: MeterRow[], teamIds: number[] | null) {
+async function dashboardMeters(sql: Sql, acct: Awaited<ReturnType<typeof accountScope>>, freshnessThresholdSec: number) {
+  const now = Date.now() / 1000;
+  // Latest reading per account and meter: accounts never overwrite each other.
+  return (await sql`
+    select distinct on (account_id, meter_key) account_id, meter_key, label, used_percentage::float8 as pct,
+      extract(epoch from resets_at)::float8 as resets_at, last_observed_at, source
+    from quota_snapshots where ${inAccounts(sql, 'account_id', acct)}
+    order by account_id, meter_key, last_observed_at desc`).map((m) => ({
+    accountId: m.account_id === null ? null : Number(m.account_id),
+    meterKey: m.meter_key as string,
+    label: m.label as string | null,
+    usedPercentage: m.pct as number,
+    resetsAt: m.resets_at as number,
+    observedAt: (m.last_observed_at as Date).toISOString(),
+    source: m.source as string,
+    expired: (m.resets_at as number) <= now, // window rolled over; value unknown until next reading
+    stale: now - (m.last_observed_at as Date).getTime() / 1000 > freshnessThresholdSec,
+  }));
+}
+
+async function accountCards(sql: Sql, acct: Awaited<ReturnType<typeof accountScope>>, meters: MeterRow[]) {
   const rows = await sql`
     select a.id, a.label, a.team_id, t.name as team_name, a.account_key is not null as detected
     from accounts a left join teams t on t.id = a.team_id
@@ -1638,40 +1647,42 @@ async function accountCards(sql: Sql, acct: Awaited<ReturnType<typeof accountSco
     teamName: (r.team_name as string | null) ?? null, detected: r.detected as boolean,
   }));
   if (meters.some((m) => m.accountId === null)) cards.push({ id: null, label: 'Unattributed', teamId: null, teamName: null, detected: false });
+  return cards;
+}
+
+/** Per-person estimates for one account. Other teams are only returned as a total. */
+async function accountEstimates(sql: Sql, accountId: number | null, meters: MeterRow[], teamIds: number[] | null) {
   const mine = (teamId: unknown) => teamIds === null || (teamId !== null && teamIds.includes(Number(teamId)));
-  return Promise.all(cards.map(async (card) => {
-    type Est = { personId: number | null; name: string; teamId: number | null; cost5h: number; pts5h: number | null; costWeek: number; ptsWeek: number | null };
-    const people = new Map<string, Est>();
-    const otherTeams = { cost5h: 0, pts5h: 0, costWeek: 0, ptsWeek: 0 };
-    for (const [meterKey, costKey, ptsKey] of [['five_hour', 'cost5h', 'pts5h'], ['seven_day', 'costWeek', 'ptsWeek']] as const) {
-      const m = meters.find((x) => x.accountId === card.id && x.meterKey === meterKey && !x.expired);
-      if (!m) continue;
-      const rows = await sql`
-        select i.person_id, coalesce(p.name, i.name) as name, p.team_id, coalesce(sum(e.cost_usd), 0)::float8 as cost
-        from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
-        where coalesce(e.account_id, i.account_id) is not distinct from ${card.id}::bigint
-          and e.event_time >= ${new Date((m.resetsAt - WINDOW_SECONDS[meterKey]) * 1000)} and e.event_time < ${new Date(m.resetsAt * 1000)}
-        group by i.person_id, coalesce(p.name, i.name), p.team_id`;
-      const total = rows.reduce((n, r) => n + (r.cost as number), 0);
-      for (const r of rows) {
-        const cost = r.cost as number;
-        const pts = total > 0 ? (m.usedPercentage * cost) / total : 0;
-        if (!mine(r.team_id)) { otherTeams[costKey] += cost; otherTeams[ptsKey] += pts; continue; }
-        const key = `${r.person_id ?? `dev:${r.name}`}`;
-        const e = people.get(key) ?? { personId: r.person_id === null ? null : Number(r.person_id), name: r.name as string,
-          teamId: r.team_id === null ? null : Number(r.team_id), cost5h: 0, pts5h: null, costWeek: 0, ptsWeek: null };
-        e[costKey] = cost;
-        e[ptsKey] = round1(pts);
-        people.set(key, e);
-      }
+  type Est = { personId: number | null; name: string; teamId: number | null; cost5h: number; pts5h: number | null; costWeek: number; ptsWeek: number | null };
+  const people = new Map<string, Est>();
+  const otherTeams = { cost5h: 0, pts5h: 0, costWeek: 0, ptsWeek: 0 };
+  for (const [meterKey, costKey, ptsKey] of [['five_hour', 'cost5h', 'pts5h'], ['seven_day', 'costWeek', 'ptsWeek']] as const) {
+    const m = meters.find((x) => x.accountId === accountId && x.meterKey === meterKey && !x.expired);
+    if (!m) continue;
+    const rows = await sql`
+      select i.person_id, coalesce(p.name, i.name) as name, p.team_id, coalesce(sum(e.cost_usd), 0)::float8 as cost
+      from dashboard_usage_events e join installations i on i.id = e.installation_id left join people p on p.id = i.person_id
+      where coalesce(e.account_id, i.account_id) is not distinct from ${accountId}::bigint
+        and e.event_time >= ${new Date((m.resetsAt - WINDOW_SECONDS[meterKey]) * 1000)} and e.event_time < ${new Date(m.resetsAt * 1000)}
+      group by i.person_id, coalesce(p.name, i.name), p.team_id`;
+    const total = rows.reduce((n, r) => n + (r.cost as number), 0);
+    for (const r of rows) {
+      const cost = r.cost as number;
+      const pts = total > 0 ? (m.usedPercentage * cost) / total : 0;
+      if (!mine(r.team_id)) { otherTeams[costKey] += cost; otherTeams[ptsKey] += pts; continue; }
+      const key = `${r.person_id ?? `dev:${r.name}`}`;
+      const e = people.get(key) ?? { personId: r.person_id === null ? null : Number(r.person_id), name: r.name as string,
+        teamId: r.team_id === null ? null : Number(r.team_id), cost5h: 0, pts5h: null, costWeek: 0, ptsWeek: null };
+      e[costKey] = cost;
+      e[ptsKey] = round1(pts);
+      people.set(key, e);
     }
-    return {
-      ...card,
-      people: [...people.values()].sort((a, b) => (b.ptsWeek ?? 0) - (a.ptsWeek ?? 0) || (b.pts5h ?? 0) - (a.pts5h ?? 0)),
-      otherTeams: otherTeams.costWeek || otherTeams.cost5h
-        ? { ...otherTeams, pts5h: round1(otherTeams.pts5h), ptsWeek: round1(otherTeams.ptsWeek) } : null,
-    };
-  }));
+  }
+  return {
+    people: [...people.values()].sort((a, b) => (b.ptsWeek ?? 0) - (a.ptsWeek ?? 0) || (b.pts5h ?? 0) - (a.pts5h ?? 0)),
+    otherTeams: otherTeams.costWeek || otherTeams.cost5h
+      ? { ...otherTeams, pts5h: round1(otherTeams.pts5h), ptsWeek: round1(otherTeams.ptsWeek) } : null,
+  };
 }
 
 /** One row per person (devices merged); pre-invite devices stand alone. Flags tokens seen under several people. */

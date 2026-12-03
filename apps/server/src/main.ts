@@ -14,11 +14,14 @@ const env = (k: string) => {
   return v;
 };
 
-const sql = postgres(env('DATABASE_URL'), {
-  onnotice: () => {},
-  connection: { 'usage_monitor.repo_substring': process.env.DASHBOARD_REPO_SUBSTRING?.trim() || '' },
-});
+const databaseUrl = env('DATABASE_URL');
+const connection = { 'usage_monitor.repo_substring': process.env.DASHBOARD_REPO_SUBSTRING?.trim() || '' };
+const sql = postgres(databaseUrl, { onnotice: () => {}, connection });
 await migrate(sql);
+const reportSql = postgres(databaseUrl, {
+  max: 2,
+  connection: { ...connection, statement_timeout: 10_000, max_parallel_workers_per_gather: 0 },
+});
 const ownerPassword = env('OWNER_PASSWORD');
 const ownerEmail = process.env.OWNER_EMAIL?.trim() || 'owner@local';
 await syncOwnerPassword(sql, ownerPassword, ownerEmail);
@@ -28,6 +31,7 @@ const ignoredDeviceHostnames = (process.env.DEVICE_HOSTNAME_LIST ?? '').split(',
   .map((hostname) => hostname.trim().toLowerCase()).filter(Boolean);
 const app = createApp({
   sql,
+  reportSql,
   ownerPassword,
   ownerEmail,
   sessionSecret: env('SESSION_SECRET'),

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { Meter } from './Meter.tsx';
-import { ago, formatDateTime, isUnlabeled, pace, until, type AccountCard, type Meter as Reading, type Overview } from './lib.ts';
+import { ago, call, formatDateTime, isUnlabeled, pace, until, type AccountCard, type AccountEstimates, type Meter as Reading, type Overview } from './lib.ts';
+import { Loading } from './ui.tsx';
 
 const columns = 'grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.15fr)] md:items-center';
 const statuses = [
@@ -16,7 +17,7 @@ function readingState(reading: Reading | undefined, now: number) {
   return pace(reading, now)?.hitsLimitAt ? 1 : 3;
 }
 
-export function Allowance({ data, accountId }: { data: Overview; accountId: string }) {
+export function Allowance({ data, accountId, teamId }: { data: Overview; accountId: string; teamId: string }) {
   const now = Date.now() / 1000;
   const [expanded, setExpanded] = useState(accountId);
   const target = useRef<HTMLButtonElement>(null);
@@ -45,16 +46,16 @@ export function Allowance({ data, accountId }: { data: Overview; accountId: stri
           const id = String(card.id ?? 'none');
           return <AccountRow key={id} card={card} five={five} week={week} status={statuses[status]} affected={affected}
             open={expanded === id} onToggle={() => setExpanded(expanded === id ? '' : id)}
-            target={accountId === id ? target : undefined} tz={data.policy.data.displayTimezone} now={now} />;
+            target={accountId === id ? target : undefined} tz={data.policy.data.displayTimezone} now={now} teamId={teamId} />;
         })}
       </ul>
     </div>
   );
 }
 
-function AccountRow({ card, five, week, status, affected, open, onToggle, target, tz, now }: {
+function AccountRow({ card, five, week, status, affected, open, onToggle, target, tz, now, teamId }: {
   card: AccountCard; five?: Reading; week?: Reading; status: typeof statuses[number]; affected: string;
-  open: boolean; onToggle: () => void; target?: Ref<HTMLButtonElement>; tz: string; now: number;
+  open: boolean; onToggle: () => void; target?: Ref<HTMLButtonElement>; tz: string; now: number; teamId: string;
 }) {
   const details = useId();
   return (
@@ -88,7 +89,9 @@ function AccountRow({ card, five, week, status, affected, open, onToggle, target
               {week && <Meter m={week} tz={tz} />}
             </div>
             {!five && !week && <p className="text-sm text-muted">Readings appear after a device uses Claude Code on this account.</p>}
-            <Estimates card={card} />
+            {((five && !five.expired) || (week && !week.expired)) && (
+              <Estimates key={`${teamId}:${five?.observedAt}:${week?.observedAt}`} card={card} teamId={teamId} />
+            )}
           </>
         )}
       </div>
@@ -119,13 +122,29 @@ function WindowReading({ label, reading, tz, now }: { label: string; reading?: R
   );
 }
 
-function Estimates({ card }: { card: AccountCard }) {
-  if (!card.people.length && !card.otherTeams) return null;
+function Estimates({ card, teamId }: { card: AccountCard; teamId: string }) {
+  const [estimates, setEstimates] = useState<AccountEstimates | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const abort = new AbortController();
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15_000)]);
+    const query = teamId ? `?teamId=${encodeURIComponent(teamId)}` : '';
+    call<AccountEstimates>(`/api/dashboard/accounts/${card.id ?? 'none'}/estimates${query}`, 'GET', undefined, signal)
+      .then((r) => { if (r.status === 200 && r.data) setEstimates(r.data); else setFailed(true); })
+      .catch(() => { if (!abort.signal.aborted) setFailed(true); });
+    return () => abort.abort();
+  }, [card.id, teamId, attempt]);
+
+  if (!estimates) return <div className="mt-3"><Loading label="Loading contribution estimates…" error={failed ? 'Could not load contribution estimates.' : undefined}
+    retry={() => { setFailed(false); setAttempt((n) => n + 1); }} /></div>;
+  const { people, otherTeams } = estimates;
+  if (!people.length && !otherTeams) return null;
   const pts = (n: number) => `≈${n < 1 && n > 0 ? '<1' : Math.round(n)} pts`;
   return (
     <div className="mt-3">
       <ul aria-label={`Estimated points per person on ${card.label}`} className="flex flex-wrap gap-x-6 gap-y-1.5 text-sm">
-        {card.people.map((p) => (
+        {people.map((p) => (
           <li key={p.personId ?? p.name}>
             {p.personId ? <a className="font-medium hover:underline" href={`#/people/${p.personId}`}>{p.name}</a> : <span className="font-medium">{p.name}</span>}
             <span className="ml-1.5 text-muted">
@@ -133,7 +152,7 @@ function Estimates({ card }: { card: AccountCard }) {
             </span>
           </li>
         ))}
-        {card.otherTeams && <li className="text-muted">Other teams <span>{pts(card.otherTeams.ptsWeek)} this week</span></li>}
+        {otherTeams && <li className="text-muted">Other teams <span>{pts(otherTeams.ptsWeek)} this week</span></li>}
       </ul>
       <p className="mt-1 text-xs text-muted">Estimated from each person’s share of this account’s API-price usage. Claude reports allowance for the whole account.</p>
     </div>

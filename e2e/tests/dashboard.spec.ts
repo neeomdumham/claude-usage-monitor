@@ -67,6 +67,10 @@ test('dashboard refresh shows allowance while sessions and alerts load independe
     await expect(page.getByRole('status').filter({ hasText: 'Loading alerts…' })).toBeVisible();
     expect(api).not.toContain('/api/plugin-config');
     expect(api).not.toContain('/api/dashboard/audit');
+    expect(api.some((path) => path.endsWith('/estimates'))).toBe(false);
+    await allowance.getByRole('button', { name: 'View allowance details for Backend seat' }).click();
+    await expect(allowance.getByRole('list', { name: 'Estimated points per person on Backend seat' })).toBeVisible();
+    expect(api.some((path) => path.endsWith('/estimates'))).toBe(true);
     sessions.resolve();
     await expect(page.getByRole('region', { name: 'Recent sessions' }).getByRole('listitem')).toHaveCount(3);
   } finally {
