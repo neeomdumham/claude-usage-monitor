@@ -129,7 +129,7 @@ function RepositoryDetails({ rows }: { rows: DeveloperReport['detail'] }) {
                 <tr key={JSON.stringify([r.personId, r.repository, r.source, claude ? r.model : null, claude ? r.effort : null])}>
                   <td className="px-3 py-3"><a className="font-medium hover:underline" href={`#/people/${r.personId}`}>{r.developer}</a>{r.team && <p className="text-xs text-muted">{r.team}</p>}</td>
                   <td className="max-w-64 px-3 py-3"><span className="wrap-break-word">{r.repository ?? 'No repository reported'}</span>{r.repository && <p className="text-xs text-muted">{r.repositoryType}</p>}</td>
-                  <td className="px-3 py-3">{claude ? r.model : <span className="text-xs text-muted">Git sync</span>}</td>
+                  <td className="px-3 py-3">{claude ? r.model : <span className="text-xs text-muted">—</span>}</td>
                   <td className="px-3 py-3">{claude && r.effort && r.effort !== 'unspecified' ? <EffortBadge effort={r.effort} /> : <span className="text-xs text-muted">{claude ? 'Unreported' : '—'}</span>}</td>
                   <td className="px-3 text-right">{claude ? number(r.usage.sessions) : '—'}</td>
                   <td className="px-3 text-right">{claude ? number(r.usage.requests) : '—'}</td>

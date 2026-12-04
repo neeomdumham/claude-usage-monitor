@@ -346,6 +346,9 @@ test('developer activity report filters repository usage and exports both views'
   await page.getByRole('button', { name: 'Generate report' }).click();
   const rows = page.getByRole('table', { name: 'Activity by developer, repository, model and effort' }).locator('tbody tr');
   await expect(rows.filter({ hasText: /claude-.*(medium|high|xhigh)/ }).first()).toBeVisible();
+  const gitRow = rows.filter({ has: page.locator('td:last-child').filter({ hasText: /^\d+$/ }) }).first();
+  await expect(gitRow.getByRole('cell').nth(2)).toHaveText('—');
+  await expect(gitRow.getByRole('cell').nth(3)).toHaveText('—');
   for (const row of await rows.allTextContents()) {
     expect(row).toContain('Rafi Ahmed');
     expect(row).toContain('northwind');
