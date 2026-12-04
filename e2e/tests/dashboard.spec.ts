@@ -7,7 +7,7 @@ const ROUTES: [string, string | RegExp][] = [
   ['dashboard', 'Claude account allowance'], ['dashboard?view=usage', 'Usage details'], ['people', 'People'], ['people/1', 'Rafi Ahmed'], ['devices', 'Devices'],
   ['teams', 'Teams & Admins'], ['teams/1', /^Backend$/], ['accounts', 'Claude accounts'],
   ['repositories', 'Repositories'], ['activity', 'When the team works'], ['git', 'Git output'],
-  ['models', 'Models & cost'], ['content', 'Captured content'], ['alerts', /^Alerts$/], ['audit', 'Audit log'], ['settings', 'Settings'],
+  ['models', 'Models & cost'], ['reports', 'Developer activity report'], ['content', 'Captured content'], ['alerts', /^Alerts$/], ['audit', 'Audit log'], ['settings', 'Settings'],
 ];
 
 async function signIn(page: Page) {
@@ -330,6 +330,38 @@ test('audit log: filter by action and export CSV', async ({ page }) => {
   const csv = await (await download).path().then((p) => import('node:fs').then((fs) => fs.readFileSync(p!, 'utf8')));
   expect(csv.split('\n')[0]).toBe('time,actor,action,person,device,details');
   expect(csv.split('\n').slice(1).every((l) => l.includes('device.joined'))).toBe(true);
+});
+
+test('developer activity report filters repository usage and exports both views', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/#/dashboard');
+  await page.getByRole('link', { name: 'Reports', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Developer activity report' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Report preview' })).toBeVisible();
+  const date = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+  await page.getByLabel('From', { exact: true }).fill(date(-6));
+  await page.getByLabel('Through', { exact: true }).fill(date(1));
+  await page.getByRole('combobox', { name: 'Developer', exact: true }).selectOption({ label: 'Rafi Ahmed' });
+  await page.getByLabel('Repository contains').fill('northwind');
+  await page.getByRole('button', { name: 'Generate report' }).click();
+  const rows = page.getByRole('table', { name: 'Activity by developer, repository, model and effort' }).locator('tbody tr');
+  await expect(rows.filter({ hasText: /claude-.*(medium|high|xhigh)/ }).first()).toBeVisible();
+  for (const row of await rows.allTextContents()) {
+    expect(row).toContain('Rafi Ahmed');
+    expect(row).toContain('northwind');
+  }
+
+  const download = async () => {
+    const link = page.getByRole('link', { name: 'Download CSV' });
+    const result = page.waitForEvent('download');
+    await link.click();
+    return (await result).path().then((p) => import('node:fs').then((fs) => fs.readFileSync(p!, 'utf8')));
+  };
+  expect(await download()).toMatch(/Rafi Ahmed,Backend,[^\n]+,Claude Code,claude-[^,]+,(?:medium|high|xhigh),/);
+  await page.getByRole('radio', { name: /By developer/ }).click();
+  const summary = await download();
+  expect(summary.split('\n')).toHaveLength(2);
+  expect(summary).toContain('Rafi Ahmed,Backend');
 });
 
 test('settings: saving thresholds creates a new policy revision', async ({ page }) => {

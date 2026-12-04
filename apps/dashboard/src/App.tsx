@@ -13,6 +13,7 @@ import {
 import { Meter } from './Meter.tsx';
 import { Copy, GitEmails, InviteModal, PersonName, type Invite } from './People.tsx';
 import { Profile } from './Profile.tsx';
+import { ReportsPage } from './Reports.tsx';
 import { TeamDetail, TeamsPage } from './Teams.tsx';
 import { AlertBanner, Avatar, Card, Loading, PageHead, Pill } from './ui.tsx';
 
@@ -46,6 +47,7 @@ const NAV: NavGroup[] = [
       { href: '/activity', label: 'Activity', icon: <path d="M3 12h4l3-8 4 16 3-8h4" /> },
       { href: '/git', label: 'Git', icon: <><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><circle cx="18" cy="9" r="2.5" /><path d="M6 8.5v7M18 11.5c0 4-6 3-10 5" /></> },
       { href: '/models', label: 'Models & cost', icon: <path d="M12 2v20M17 6H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /> },
+      { href: '/reports', label: 'Reports', icon: <path d="M5 3h10l4 4v14H5zM14 3v5h5M8 17v-3M12 17v-5M16 17v-2" /> },
       { href: '/content', label: 'Captured content', contentGate: true, icon: <path d="M8 9l-4 3 4 3M16 9l4 3-4 3M13.5 5l-3 14" /> },
     ],
   },
@@ -78,6 +80,7 @@ export function App() {
   const [route, setRoute] = useState(readRoute);
   const path = route.path;
   const section = '/' + path.split('/')[1];
+  const isReportPage = section === '/reports';
   const dashboardSection = section === '/dashboard' || section === '/';
   const dashboardUsage = dashboardSection && route.query.view === 'usage';
   const dashboardHome = dashboardSection && !dashboardUsage;
@@ -128,7 +131,7 @@ export function App() {
     setAuthed(true);
 
     await Promise.all([
-      call<AData>(`/api/dashboard/analytics?range=${encodeURIComponent(analyticsRange)}${tq}${aq}`, 'GET', undefined, AbortSignal.timeout(25_000)).catch(() => null).then((r) => {
+      !isReportPage && call<AData>(`/api/dashboard/analytics?range=${encodeURIComponent(analyticsRange)}${tq}${aq}`, 'GET', undefined, AbortSignal.timeout(25_000)).catch(() => null).then((r) => {
         if (id !== loadId.current) return;
         if (r?.status !== 200 || !r.data) return setAnalyticsError(analyticsScope);
         setAnalytics({ scope: analyticsScope, data: r.data });
@@ -140,7 +143,7 @@ export function App() {
         setAlertList({ teamId, ...r.data });
       }),
     ]);
-  }, [analyticsRange, teamId, analyticsAccountId, analyticsScope, clearSession]);
+  }, [analyticsRange, teamId, analyticsAccountId, analyticsScope, clearSession, isReportPage]);
   const load = useCallback(() => currentLoad.current?.(), []);
 
   useEffect(() => {
@@ -229,6 +232,7 @@ export function App() {
         ? <ContentPage data={data} teamId={teamId} initial={route.query} />
         : <Card title="Captured content"><p className="text-sm text-muted">Captured content is restricted to superadmins. A superadmin can enable team lead access on the Teams & Admins page.</p></Card>;
       case '/models': return an ? <ModelsPage a={an} /> : usageLoading;
+      case '/reports': return <ReportsPage key={teamId} teamId={teamId} people={data.people} />;
       case '/alerts': return <AlertsPage teamId={teamId} openCount={alertCount ?? 0} onAck={ackAlert} onInspect={inspectAlert} />;
       case '/audit': return <AuditPage data={data} teamId={teamId} initial={route.query} />;
       case '/settings': return isSuper
@@ -324,7 +328,7 @@ export function App() {
                 {data.teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             )}
-            {!dashboardHome && data.accounts.length > 1 && (
+            {!dashboardHome && !isReportPage && data.accounts.length > 1 && (
               <select
                 aria-label="Filter allowance by Claude account"
                 value={accountId}

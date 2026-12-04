@@ -143,6 +143,74 @@ describe('server', { skip: !url && 'TEST_DATABASE_URL not set' }, () => {
     assert.equal(data.ranking, null);
   });
 
+  test('developer reports break down model and effort within a repo, preserve scope, and export safe CSV', async () => {
+    const team = async (name: string) => (await owner('/api/dashboard/teams', {
+      method: 'POST', body: JSON.stringify({ name, workNamespaces: ['host/team'] }),
+    })).json();
+    const backend = await team('Backend'), frontend = await team('Frontend');
+    const dev = await invite({ name: '=SUM(1,2)', teamId: backend.id });
+    const other = await invite({ name: 'Other developer', teamId: frontend.id });
+    const token = (await (await redeem(dev.token)).json()).token;
+    const otherToken = (await (await redeem(other.token)).json()).token;
+    const repo = 'host/team/service';
+    const dayStart = '2026-11-30T18:00:00.000Z';
+    const event = (id: string, model: string, effort: string, extra = {}) => ({
+      ...ev(id, null), model, effort, repo, eventTime: dayStart, ...extra,
+    });
+    assert.equal((await agent(token, '/api/agent/events', { events: [
+      event('sonnet', 'claude-sonnet', 'high'), event('opus', 'claude-opus', 'xhigh'),
+      event('unknown-effort', 'claude-opus', 'unspecified'),
+      event('hidden', 'claude-sonnet', 'low', { sessionId: 'hidden' }),
+      event('next-day', 'claude-sonnet', 'low', { eventTime: '2026-12-01T18:00:00.000Z' }),
+    ], snapshots: [] })).status, 200);
+    assert.equal((await agent(otherToken, '/api/agent/events', { events: [event('other', 'claude-haiku', 'low')], snapshots: [] })).status, 200);
+    await sql`insert into activity_events (source_event_id, installation_id, session_id, event_name, event_time, repo)
+      select 'hidden-repo', installation_id, session_id, 'tool_result', event_time, 'host/private/repo' from usage_events where source_event_id = 'hidden'`;
+    await sql`update people set git_emails = case when team_id = ${backend.id} then array['dev@team.example', 'shared@team.example']
+      else array['shared@team.example'] end`;
+    await sql`insert into git_commits (repo, sha, author_email, committed_at) values
+      (${repo}, 'visible', 'dev@team.example', ${dayStart}),
+      (${repo}, 'ambiguous', 'shared@team.example', ${dayStart}),
+      ('host/private/repo', 'hidden', 'dev@team.example', ${dayStart})`;
+    const reportSql = postgres(url!, { connection: { 'usage_monitor.repo_substring': 'private' } });
+    try {
+      const target = createApp({ ...appConfig, reportSql });
+      const path = '/api/dashboard/reports/developers';
+      const period = 'from=2026-12-01&to=2026-12-01';
+      assert.equal((await target.request(`${path}?${period}`)).status, 401);
+      assert.equal((await owner(`${path}?from=2026-12-01`, {}, target)).status, 422);
+      assert.equal((await owner(`${path}?from=2026-02-31&to=2026-03-01`, {}, target)).status, 400);
+      const response = await owner(`${path}?${period}&teamId=${backend.id}&repo=SERVICE`, {}, target);
+      assert.equal(response.status, 200, await response.clone().text());
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const report = await response.json();
+      assert.deepEqual(report.people.map((p: any) => [p.developer, p.sessions, p.requests, p.syncedCommits]), [['=SUM(1,2)', 1, 3, 1]]);
+      assert.deepEqual(report.detail.map((r: any) => r.source === 'Claude Code' ? [r.model, r.effort, r.repositoryType] : [r.source, r.commits]), [
+        ['claude-opus', null, 'Work'], ['claude-opus', 'xhigh', 'Work'], ['claude-sonnet', 'high', 'Work'], ['Git sync', 1],
+      ]);
+      const csvQuery = `${path}.csv?${period}&teamId=${backend.id}`;
+      const detail = await (await owner(csvQuery, {}, target)).text();
+      assert.match(detail, /"'=SUM\(1,2\)"/);
+      assert.match(detail, /claude-opus,xhigh,1,1/);
+      assert.doesNotMatch(detail, /Other developer|host\/private\/repo|,low,/);
+      const summary = await (await owner(`${csvQuery}&view=developers`, {}, target)).text();
+      assert.equal(summary.split('\n').length, 2);
+      assert.match(summary, /"'=SUM\(1,2\)",Backend,1,3,/);
+
+      const leadEmail = 'lead@team.example', password = 'team-lead-secret';
+      await owner('/api/dashboard/users', { method: 'POST', body: JSON.stringify({
+        email: leadEmail, password, name: 'Lead', role: 'team_lead', teamIds: [backend.id],
+      }) });
+      const login = await target.request('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email: leadEmail, password }) });
+      const headers = { cookie: login.headers.get('set-cookie')!.split(';')[0] };
+      assert.deepEqual((await (await target.request(`${path}?${period}`, { headers })).json()).people, report.people);
+      assert.deepEqual((await (await target.request(`${path}?${period}&teamId=${frontend.id}`, { headers })).json()).detail, []);
+    } finally {
+      await reportSql.end();
+    }
+  });
+
   test('four identical account snapshots count as one account state', async () => {
     const reset = nowSec() + 3600;
     for (const name of ['a', 'b', 'c', 'd']) {

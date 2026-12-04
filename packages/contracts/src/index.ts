@@ -1,6 +1,7 @@
 // Wire contracts shared by client, server and dashboard.
 // Everything a client may send is listed here; anything else is rejected or dropped.
 import { z } from 'zod';
+export type { DeveloperReport, DeveloperReportDetail, DeveloperReportPerson, ReportUsage } from './report.ts';
 
 const sha256Hex = z.string().regex(/^[0-9a-f]{64}$/);
 const id = z.string().min(1).max(200);

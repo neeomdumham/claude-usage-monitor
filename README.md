@@ -122,6 +122,7 @@ The range picker (Current 5h, This week, 7 days, or 30 days) scopes every page:
   to let superadmins permanently delete records from a person's **Sessions** tab. Deletion defaults to off. It covers
   the full session across date ranges, including linked activity, metrics, and captured content.
 - **Repositories:** cost, sessions and commits per repository, and who works where.
+- **Reports:** preview or export developer activity for the last completed week or a custom date range. The repository view breaks Claude Code usage down by model and effort, with synced Git commits listed separately.
 - **Activity:** clickable 365-day / year-selectable GitHub-style contribution calendar with Selected Period Inspector (sessions & commits for any clicked day or week), plus Weekly rhythm, Tools & errors, and Modes & labels tabs.
 - **Git:** enrolled teammates' commits, PRs and lines from Claude Code plus GitLab/GitHub, with a **Map teammate emails** modal for unmapped org authors.
 - **Captured content:** searchable card feed of prompts, commands, file contents, diffs and errors, filterable by person, kind, repo, and session. Empty until a switch is on (and hidden from Team Leads unless `leadsCanViewContent` is enabled).

@@ -15,6 +15,7 @@ import {
 } from './alerts.ts';
 import { analytics, resolveRange } from './analytics.ts';
 import { audit } from './audit.ts';
+import { encodeCsv } from './csv.ts';
 import {
   accountScope, authenticateUser, canAccessPerson, decodeSessionCookie, encodeSessionCookie, hashPassword, inAccounts,
   loadViewer, resolveTeamScope, slugifyTeam, type Viewer,
@@ -22,6 +23,7 @@ import {
 import { gitConfigured, matchGitEmails, runGitSync, type GitSources } from './gitsync.ts';
 import { CONTENT_KINDS, NO_CAPTURE, parseMetrics, parseOtlp, parseTraces, type ContentItem } from './otlp.ts';
 import { classifyRepo, profile } from './profile.ts';
+import { developerReport, developerReportCsv, reportFilters } from './reports.ts';
 import { activityCalendar, deletePersonSessions, keepTelemetry, listSessions } from './sessions.ts';
 
 export type Sql = ReturnType<typeof postgres>;
@@ -1142,6 +1144,30 @@ export function createApp({
     return c.json(await analytics(reportSql, range, (await currentPolicy(sql)).data, gitConfigured(git), scope.teamIds, acct));
   });
 
+  const developerReportResponse = async (c: Context, download: boolean) => {
+    const filters = reportFilters.safeParse(c.req.query());
+    if (!filters.success) return c.json({ error: 'Invalid report filters. Enter dates as YYYY-MM-DD.' }, 400);
+    const { teamIds } = resolveTeamScope(c.get('viewer'), filters.data.teamId);
+    const { data: policy } = await currentPolicy(sql);
+    const result = await reportSql.begin('isolation level repeatable read read only', (tx) => developerReport(tx as unknown as Sql, filters.data, {
+      teamIds, timezone: policy.displayTimezone, workNamespaces: policy.workNamespaces, gitSyncConfigured: gitConfigured(git),
+    })).catch((error) => {
+      if (error?.code === '57014') return { error: 'The report took too long. Choose a narrower range or team and try again.' };
+      throw error;
+    });
+    c.header('cache-control', 'no-store');
+    if ('error' in result) return c.json({ error: result.error }, 422);
+    const { report } = result;
+    if (!download) return c.json(report);
+    const view = filters.data.view ?? 'repositories';
+    return c.body(developerReportCsv(report, view), 200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="developer-activity-${view}-${report.from}-${report.to}.csv"`,
+    });
+  };
+  app.get('/api/dashboard/reports/developers', (c) => developerReportResponse(c, false));
+  app.get('/api/dashboard/reports/developers.csv', (c) => developerReportResponse(c, true));
+
   app.get('/api/dashboard/sessions', async (c) => {
     const scope = resolveTeamScope(c.get('viewer'), c.req.query('teamId'));
     const q = c.req.query();
@@ -1236,13 +1262,8 @@ export function createApp({
   app.get('/api/dashboard/audit.csv', async (c) => {
     const scope = resolveTeamScope(c.get('viewer'), c.req.query('teamId'));
     const rows = (await auditQuery(c.req.query(), 10_000, scope.teamIds)).map(auditRow);
-    const esc = (v: unknown) => {
-      let t = v === null || v === undefined ? '' : typeof v === 'string' ? v : JSON.stringify(v);
-      if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`; // spreadsheets evaluate these even when quoted; the apostrophe makes them text
-      return /[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
-    };
-    const csv = ['time,actor,action,person,device,details', ...rows.map((r) =>
-      [r.at, r.actor, r.action, r.person, r.device, r.details].map(esc).join(','))].join('\n');
+    const csv = encodeCsv([['time', 'actor', 'action', 'person', 'device', 'details'],
+      ...rows.map((r) => [r.at, r.actor, r.action, r.person, r.device, r.details])]);
     return c.body(csv, 200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="audit-log.csv"' });
   });
 
