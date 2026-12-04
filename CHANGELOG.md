@@ -4,6 +4,12 @@
 
 _Nothing yet._
 
+## 0.6.16 — 2026-12-04
+
+### Added
+
+- Preview and export developer activity in **Usage → Reports**. See which Claude models and effort levels each developer used in each Git repository, with sessions, requests, estimated API cost, and separate synced Git commit counts.
+
 ## 0.6.15 — 2026-12-03
 
 ### Fixed
