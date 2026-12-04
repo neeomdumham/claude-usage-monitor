@@ -4,6 +4,12 @@
 
 _Nothing yet._
 
+## 0.6.17 — 2026-12-04
+
+### Fixed
+
+- Git-only rows in **Usage → Reports** now show their counts under **Git commits** and leave model and effort unspecified.
+
 ## 0.6.16 — 2026-12-04
 
 ### Added
